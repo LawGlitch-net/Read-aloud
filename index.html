@@ -36,13 +36,15 @@ textarea{flex:1;min-height:0;width:100%;resize:none;background:var(--panel);colo
 #bar{height:4px;background:var(--line);border-radius:2px;overflow:hidden;display:none}
 #bar i{display:block;height:100%;width:0;background:var(--acc)}
 #reader{display:none;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:16px 18px 24px;font:19px/1.65 Georgia,serif}
-#reader p{margin:0 0 .5em;padding:4px 8px;border-radius:8px;cursor:pointer;max-width:70ch}
-#reader p.h{font-weight:700;font-size:1.15em;margin-top:.9em}
+#reader p{margin:0 0 .5em;padding:6px 10px;border-radius:8px;cursor:pointer;max-width:72ch}
+#reader p.h{font-weight:700;font-size:1.15em;margin-top:.9em;border-left:3px solid var(--acc)}
 #reader p.cur{background:var(--hl)}
 #reader p.done{color:var(--dim)}
 #ctl{display:none;gap:8px;align-items:center;padding:10px 16px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--bg);flex-wrap:wrap}
-#ctl .grow{flex:1;min-width:140px;display:flex;align-items:center;gap:8px;color:var(--dim);font-size:13px}
+#ctl .grow{flex:1;min-width:120px;display:flex;align-items:center;gap:8px;color:var(--dim);font-size:13px}
 #ctl input[type=range]{flex:1;accent-color:var(--acc)}
+#secSelect{max-width:220px;min-width:130px;font-size:13px;padding:6px 10px}
+#prog{color:var(--dim);font-size:12px;white-space:nowrap}
 body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #reader{display:block}
 /* install */
 #sheet{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;display:none;gap:12px;align-items:center;z-index:5;box-shadow:0 8px 30px rgba(0,0,0,.35)}
@@ -63,7 +65,7 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
 </header>
 <main>
   <section id="setup">
-    <textarea id="text" placeholder="Paste your script here. Lines starting with # are read as headings with a longer pause. A blank line is a paragraph break. A line that says [pause] adds a beat." aria-label="Script"></textarea>
+    <textarea id="text" placeholder="Paste your study notes here. Lines starting with # are sections you can jump to. Blank lines separate paragraphs. [pause] adds a beat." aria-label="Script"></textarea>
     <div class="row">
       <select id="voice" aria-label="Voice">
         <option value="af_heart">Heart (US, F)</option><option value="af_bella">Bella (US, F)</option><option value="af_nicole">Nicole (US, F)</option><option value="af_sarah">Sarah (US, F)</option><option value="af_sky">Sky (US, F)</option>
@@ -71,6 +73,7 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
         <option value="bf_emma">Emma (UK, F)</option><option value="bf_isabella">Isabella (UK, F)</option><option value="bm_george">George (UK, M)</option><option value="bm_fable">Fable (UK, M)</option>
       </select>
       <label><input type="checkbox" id="skip" checked> Skip [bracketed notes]</label>
+      <label><input type="checkbox" id="prefetch"> Prefetch next chunk</label>
     </div>
     <div id="bar"><i></i></div>
     <div id="status">Voice model not loaded yet.</div>
@@ -82,6 +85,8 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
   <button id="back" type="button" aria-label="Previous passage">&#9198;</button>
   <button id="pp" type="button" class="primary" style="min-width:84px">Pause</button>
   <button id="fwd" type="button" aria-label="Next passage">&#9197;</button>
+  <select id="secSelect" aria-label="Jump to section"></select>
+  <span id="prog">0 / 0</span>
   <div class="grow"><span id="spdv">1.0x</span><input id="spd" type="range" min="0.6" max="1.6" step="0.05" value="1" aria-label="Speed"></div>
   <button id="edit" type="button">Script</button>
 </div>
@@ -108,7 +113,15 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
 <script type="module">
 const $ = id => document.getElementById(id);
 const ls = { get:k=>{try{return localStorage.getItem(k)}catch{return null}}, set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}} };
-const sleep = ms => new Promise(r=>setTimeout(r,ms));
+const sleep = (ms, tokenCheck) => new Promise(resolve => {
+  const step = 50;
+  let elapsed = 0;
+  const id = setInterval(() => {
+    elapsed += step;
+    if (tokenCheck && !tokenCheck()) { clearInterval(id); resolve(false); return; }
+    if (elapsed >= ms) { clearInterval(id); resolve(true); }
+  }, step);
+});
 const standalone = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
 
@@ -118,7 +131,7 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigat
 navigator.storage?.persist?.().catch(()=>{});
 function showInstall(){
   if (standalone || !/^https?:$/.test(location.protocol)) return;
-  if (!dip && !isIOS) return;                       // nothing the app can trigger yet
+  if (!dip && !isIOS) return;
   $('install').hidden = false;
   if (+ls.get('ra.dismiss') > Date.now()) return;
   $('sheet').style.display = 'flex';
@@ -139,11 +152,11 @@ if (isIOS) setTimeout(showInstall, 1200);
 const HF = 'https://huggingface.co', MIRROR = 'https://hf-mirror.com';
 const nativeFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
-  const url = typeof input === 'string' ? input : input.url;
-  if (!url.startsWith(HF + '/')) return nativeFetch(input, init);
+  const rawUrl = typeof input === 'string' ? input : input?.url || '';
+  if (!rawUrl.startsWith(HF + '/')) return nativeFetch(input, init);
   let err;
   for (let a = 0; a < 4; a++){
-    const u = url.replace(HF, a < 2 ? HF : MIRROR);
+    const u = rawUrl.replace(HF, a < 2 ? HF : MIRROR);
     try {
       const r = await nativeFetch(typeof input === 'string' ? u : new Request(u, input), init);
       if (r.status < 500) return r;
@@ -154,7 +167,11 @@ window.fetch = async (input, init) => {
   throw err;
 };
 async function importKokoro(){
-  const urls = ['https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js', 'https://esm.sh/kokoro-js@1.2.1', 'https://unpkg.com/kokoro-js@1.2.1/dist/kokoro.web.js'];
+  const urls = [
+    'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js',
+    'https://esm.sh/kokoro-js@1.2.1',
+    'https://unpkg.com/kokoro-js@1.2.1/dist/kokoro.web.js'
+  ];
   let err;
   for (const u of urls){ try { return await import(u); } catch(e){ err = e; } }
   throw new Error('could not load the speech library (' + (err?.message||err) + ')');
@@ -175,29 +192,89 @@ $('voice').value = ls.get('ra.voice') || 'af_heart';
 $('spd').value = ls.get('ra.spd') || '1';
 const fmt = v => (+v).toFixed(2).replace(/0$/,'') + 'x';
 $('spdv').textContent = fmt($('spd').value);
-let KokoroTTS, tts = null, ctx = null, el = null, chunks = [], token = 0, idx = 0, sources = [], marks = [], paused = false, wake = null;
+
+let KokoroTTS, tts = null;
+let ctx = null, dest = null, audioEl = null, activeSource = null;
+let chunks = [], sections = [];
+let runToken = 0, idx = 0, paused = false, ended = false, wake = null;
+let prefetchCache = { key: '', promise: null };
 
 /* ---------- parsing ---------- */
 function parse(raw){
-  const skip = $('skip').checked, lines = raw.split(/\r?\n/), out = [];
+  const skip = $('skip').checked;
+  const lines = raw.split(/\r?\n/);
+  const out = [];
+  sections = [];
+
   for (let i = 0; i < lines.length; i++){
     let l = lines[i].trim();
     if (!l) continue;
-    if (/^\[pause\]$/i.test(l)){ if (out.length) out[out.length-1].pause += 1; continue; }
+    if (/^\[pause\]$/i.test(l)){
+      if (out.length) out[out.length - 1].pause += 1;
+      continue;
+    }
     if (/^([-*_=]\s*){3,}$/.test(l)) continue;
-    const head = /^#{1,6}\s/.test(l);
-    l = l.replace(/^#{1,6}\s*/,'').replace(/^[-*•]\s+/,'').replace(/\[([^\]]*)\]\([^)]*\)/g,'$1');
-    if (skip) l = l.replace(/\[[^\]]*\]/g,'');
-    l = l.replace(/[*_`~]+/g,'').replace(/\s+/g,' ').trim();
-    if (!/[\p{L}\p{N}]/u.test(l)) continue;
-    const sents = l.match(/[^.!?…]+[.!?…]+["'”’)\]]*\s*|[^.!?…]+$/g) || [l];
-    const parts = []; let cur = '';
-    for (const s of sents){ if (cur && (cur+s).length > 280){ parts.push(cur); cur = s; } else cur += s; }
-    if (cur) parts.push(cur);
-    const nextBlank = i+1 >= lines.length || !lines[i+1].trim();
-    parts.forEach((p,j)=>{ const last = j === parts.length-1; out.push({ text:p.trim(), head, pause: last ? (head ? 1.0 : nextBlank ? 0.85 : 0.45) : 0.18 }); });
+
+    const isHeading = /^#{1,6}\s/.test(l);
+    const cleaned = l
+      .replace(/^#{1,6}\s*/, '')
+      .replace(/^[-*•]\s+/, '')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+    const speechText = (skip ? cleaned.replace(/\[[^\]]*\]/g, '') : cleaned)
+      .replace(/[*_`~]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!/[\p{L}\p{N}]/u.test(speechText)) continue;
+
+    // Keep short numbered study items (e.g. "1. What is law?") as one chunk
+    const isShortListItem = /^\d+[.)]\s/.test(cleaned) && speechText.length <= 160;
+    const parts = isHeading || isShortListItem
+      ? [speechText]
+      : splitIntoChunks(speechText, 220);
+
+    const nextBlank = i + 1 >= lines.length || !lines[i + 1].trim();
+    const firstIdx = out.length;
+
+    parts.forEach((p, j) => {
+      const last = j === parts.length - 1;
+      out.push({
+        text: p.trim(),
+        head: isHeading && j === 0,
+        pause: last ? (isHeading ? 0.9 : nextBlank ? 0.65 : 0.3) : 0.12
+      });
+    });
+
+    if (isHeading) {
+      sections.push({ index: firstIdx, label: speechText.slice(0, 60) });
+    }
+  }
+
+  if (!sections.length && out.length) {
+    for (let i = 0; i < out.length; i += 8) {
+      sections.push({ index: i, label: `Part ${sections.length + 1}: ${out[i].text.slice(0, 42)}` });
+    }
   }
   return out;
+}
+
+function splitIntoChunks(text, maxLen){
+  const sents = text.match(/[^.!?…]+[.!?…]+["'”’)\]]*\s*|[^.!?…]+$/g) || [text];
+  const parts = [];
+  let cur = '';
+  for (const s of sents){
+    const piece = s.trim();
+    if (!piece) continue;
+    if (!cur) { cur = piece; continue; }
+    if ((cur + ' ' + piece).length > maxLen) {
+      parts.push(cur);
+      cur = piece;
+    } else {
+      cur += ' ' + piece;
+    }
+  }
+  if (cur) parts.push(cur);
+  return parts;
 }
 
 /* ---------- model ---------- */
@@ -214,8 +291,13 @@ async function loadModel(){
       progress_callback: p => {
         if (p.status === 'progress' && p.file){
           files[p.file] = p;
-          const v = Object.values(files), l = v.reduce((a,b)=>a+b.loaded,0), t = v.reduce((a,b)=>a+b.total,0);
-          if (t){ $('bar').firstElementChild.style.width = (100*l/t)+'%'; st.textContent = 'Downloading voice… ' + Math.round(100*l/t) + '%'; }
+          const v = Object.values(files);
+          const l = v.reduce((a,b)=>a+(b.loaded||0),0);
+          const t = v.reduce((a,b)=>a+(b.total||0),0);
+          if (t){
+            $('bar').firstElementChild.style.width = (100*l/t)+'%';
+            st.textContent = 'Downloading voice… ' + Math.round(100*l/t) + '%';
+          }
         }
       }
     });
@@ -229,76 +311,281 @@ async function loadModel(){
   return true;
 }
 
-/* ---------- playback ---------- */
-function audioCtx(){
+/* ---------- audio & real-time playback ---------- */
+function ensureAudio(){
   if (ctx) return ctx;
-  ctx = new (window.AudioContext||window.webkitAudioContext)();
-  try { // route through a media element: plays with the iOS silent switch on, and keeps going with the screen locked
-    const d = ctx.createMediaStreamDestination();
-    el = new Audio(); el.srcObject = d.stream; el.playsInline = true;
-    ctx.__out = d;
-  } catch { el = null; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  try {
+    dest = ctx.createMediaStreamDestination();
+    audioEl = new Audio();
+    audioEl.srcObject = dest.stream;
+    audioEl.playsInline = true;
+  } catch {
+    dest = null;
+    audioEl = null;
+  }
   return ctx;
 }
-async function gen(i){
-  const r = await tts.generate(chunks[i].text, { voice: $('voice').value, speed: +$('spd').value });
-  return { data: r.audio, sr: r.sampling_rate };
-}
-function stopAll(){ token++; sources.forEach(s=>{try{s.stop()}catch{}}); sources = []; marks = []; }
-async function play(from){
-  stopAll(); const t = token; idx = from; paused = false; $('pp').textContent = 'Pause';
-  const c = audioCtx(); await c.resume(); try { await el?.play(); } catch {}
-  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
-  let when = c.currentTime + 0.1, next = gen(from);
-  for (let i = from; i < chunks.length; i++){
-    const a = await next; if (t !== token) return;
-    next = i+1 < chunks.length ? gen(i+1) : null;
-    while (when - c.currentTime > 3 && t === token) await sleep(150);
-    if (t !== token) return;
-    const buf = c.createBuffer(1, a.data.length, a.sr); buf.copyToChannel(a.data, 0);
-    const s = c.createBufferSource(); s.buffer = buf; s.connect(el ? c.__out : c.destination);
-    const st = Math.max(when, c.currentTime + 0.02); s.start(st); sources.push(s);
-    marks.push({ at: st, i });
-    when = st + buf.duration + chunks[i].pause;
+
+function stopCurrentSource(){
+  if (activeSource){
+    try { activeSource.onended = null; activeSource.stop(); } catch {}
+    try { activeSource.disconnect(); } catch {}
+    activeSource = null;
   }
-  while (t === token && when - c.currentTime > 0) await sleep(250);
-  if (t === token){ $('pp').textContent = 'Replay'; paused = 'end'; wake?.release?.(); }
 }
-setInterval(()=>{ if (!ctx || paused) return; while (marks.length && marks[0].at <= ctx.currentTime) show(marks.shift().i); }, 100);
-function show(i){
+
+function clearPrefetch(){
+  prefetchCache = { key: '', promise: null };
+}
+
+function stopPlayback(bumpToken = true){
+  if (bumpToken) runToken++;
+  clearPrefetch();
+  stopCurrentSource();
+}
+
+function chunkKey(i){
+  return `${i}|${$('voice').value}|${+$('spd').value}`;
+}
+
+function generateChunk(i){
+  const key = chunkKey(i);
+  if (prefetchCache.key === key && prefetchCache.promise){
+    const p = prefetchCache.promise;
+    clearPrefetch();
+    return p;
+  }
+  return tts.generate(chunks[i].text, { voice: $('voice').value, speed: +$('spd').value });
+}
+
+function schedulePrefetch(nextIndex){
+  if (!$('prefetch').checked || nextIndex >= chunks.length) return;
+  const key = chunkKey(nextIndex);
+  if (prefetchCache.key === key) return;
+  // Yield briefly so current audio starts cleanly before prefetching
+  const tokenAtSchedule = runToken;
+  setTimeout(() => {
+    if (tokenAtSchedule !== runToken || paused || ended) return;
+    prefetchCache = {
+      key,
+      promise: tts.generate(chunks[nextIndex].text, { voice: $('voice').value, speed: +$('spd').value }).catch(() => null)
+    };
+  }, 120);
+}
+
+function playBuffer(audioData, samplingRate, token){
+  return new Promise(resolve => {
+    if (token !== runToken || !ctx) return resolve(false);
+    const buf = ctx.createBuffer(1, audioData.length, samplingRate);
+    buf.copyToChannel(audioData, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(dest || ctx.destination);
+    activeSource = src;
+
+    let finished = false;
+    const done = completed => {
+      if (finished) return;
+      finished = true;
+      if (activeSource === src) activeSource = null;
+      try { src.disconnect(); } catch {}
+      resolve(completed);
+    };
+
+    src.onended = () => done(true);
+    try { src.start(); } catch { done(false); }
+  });
+}
+
+function highlight(i){
   idx = i;
-  [...$('reader').children].forEach((p,j)=>{ p.classList.toggle('cur', j===i); p.classList.toggle('done', j<i); });
-  $('reader').children[i]?.scrollIntoView({ block:'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto':'smooth' });
-  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: chunks[i].text.slice(0,80), artist:'Readaloud', artwork:[{src:'icon-512.png',sizes:'512x512',type:'image/png'}] });
+  const children = $('reader').children;
+  for (let j = 0; j < children.length; j++){
+    children[j].classList.toggle('cur', j === i);
+    children[j].classList.toggle('done', j < i);
+  }
+  children[i]?.scrollIntoView({
+    block: 'center',
+    behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'
+  });
+  syncSectionDropdown(i);
+  $('prog').textContent = `${i + 1} / ${chunks.length}`;
+  if ('mediaSession' in navigator && chunks[i]){
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: chunks[i].text.slice(0, 80),
+      artist: 'Readaloud',
+      artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }]
+    });
+  }
+}
+
+function syncSectionDropdown(i){
+  const sel = $('secSelect');
+  if (!sections.length) return;
+  let currentSec = sections[0].index;
+  for (const s of sections){
+    if (s.index <= i) currentSec = s.index;
+    else break;
+  }
+  sel.value = String(currentSec);
+}
+
+async function runFrom(startIndex){
+  stopPlayback(true);
+  const token = runToken;
+  paused = false;
+  ended = false;
+  $('pp').textContent = 'Pause';
+
+  const c = ensureAudio();
+  if (c.state === 'suspended') await c.resume().catch(()=>{});
+  try { await audioEl?.play(); } catch {}
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+
+  for (let i = startIndex; i < chunks.length; i++){
+    if (token !== runToken) return;
+    highlight(i);
+    $('status').textContent = `Generating & reading chunk ${i + 1} of ${chunks.length}…`;
+
+    let result;
+    try {
+      result = await generateChunk(i);
+    } catch (e){
+      if (token !== runToken) return;
+      $('status').className = 'err';
+      $('status').textContent = 'Speech generation error: ' + (e?.message || e);
+      paused = true;
+      $('pp').textContent = 'Resume';
+      return;
+    }
+
+    if (!result || token !== runToken) return;
+    schedulePrefetch(i + 1);
+
+    const completed = await playBuffer(result.audio, result.sampling_rate, token);
+    if (!completed || token !== runToken) return;
+
+    const pauseMs = Math.round((chunks[i].pause || 0) * 1000);
+    if (pauseMs > 0){
+      const ok = await sleep(pauseMs, () => token === runToken && !paused);
+      if (!ok || token !== runToken) return;
+    }
+  }
+
+  if (token === runToken){
+    ended = true;
+    paused = false;
+    $('pp').textContent = 'Replay';
+    $('status').textContent = 'Finished reading script.';
+    wake?.release?.();
+  }
 }
 
 /* ---------- UI ---------- */
+function buildReader(){
+  const reader = $('reader');
+  reader.innerHTML = '';
+  chunks.forEach((c, i) => {
+    const p = document.createElement('p');
+    p.textContent = c.text;
+    if (c.head) p.className = 'h';
+    p.title = 'Tap to jump here';
+    p.onclick = () => runFrom(i);
+    reader.appendChild(p);
+  });
+
+  const sel = $('secSelect');
+  sel.innerHTML = '';
+  sections.forEach(s => {
+    const opt = document.createElement('option');
+    opt.value = String(s.index);
+    opt.textContent = s.label;
+    sel.appendChild(opt);
+  });
+  sel.hidden = sections.length <= 1;
+}
+
 $('go').onclick = async () => {
-  const raw = $('text').value; ls.set('ra.text', raw);
+  const raw = $('text').value;
+  ls.set('ra.text', raw);
   chunks = parse(raw);
-  if (!chunks.length){ $('status').className = 'err'; $('status').textContent = 'Paste some text first.'; return; }
-  audioCtx(); try { el?.play().catch(()=>{}); } catch {}   // unlock audio inside this tap
-  $('go').disabled = true; const ok = await loadModel(); $('go').disabled = false;
+  if (!chunks.length){
+    $('status').className = 'err';
+    $('status').textContent = 'Paste some text first.';
+    return;
+  }
+  ensureAudio();
+  try { audioEl?.play().catch(()=>{}); } catch {}
+  $('go').disabled = true;
+  const ok = await loadModel();
+  $('go').disabled = false;
   if (!ok) return;
+
   $('go').textContent = 'Read';
-  $('reader').innerHTML = '';
-  chunks.forEach((c,i)=>{ const p = document.createElement('p'); p.textContent = c.text; if (c.head) p.className = 'h'; p.onclick = ()=>play(i); $('reader').appendChild(p); });
-  document.body.classList.add('reading'); play(0);
+  buildReader();
+  document.body.classList.add('reading');
+  runFrom(0);
 };
+
 $('pp').onclick = async () => {
-  if (paused === 'end') return play(0);
+  if (ended) return runFrom(0);
   if (!ctx) return;
-  if (paused){ await ctx.resume(); el?.play().catch(()=>{}); paused = false; $('pp').textContent = 'Pause'; }
-  else { await ctx.suspend(); paused = true; $('pp').textContent = 'Resume'; }
+  if (paused){
+    paused = false;
+    $('pp').textContent = 'Pause';
+    if (ctx.state === 'suspended'){
+      await ctx.resume().catch(()=>{});
+      try { await audioEl?.play(); } catch {}
+    }
+    if (!activeSource) runFrom(idx);
+  } else {
+    paused = true;
+    $('pp').textContent = 'Resume';
+    stopPlayback(true);
+    await ctx.suspend().catch(()=>{});
+  }
 };
-$('back').onclick = () => play(Math.max(0, idx-1));
-$('fwd').onclick  = () => play(Math.min(chunks.length-1, idx+1));
-$('edit').onclick = () => { stopAll(); ctx?.suspend(); el?.pause(); wake?.release?.(); document.body.classList.remove('reading'); };
-$('spd').oninput = e => { $('spdv').textContent = fmt(e.target.value); ls.set('ra.spd', e.target.value); };
-$('spd').onchange = () => { if (document.body.classList.contains('reading') && !paused) play(idx); };
-$('voice').onchange = e => ls.set('ra.voice', e.target.value);
+
+$('back').onclick = () => runFrom(Math.max(0, idx - 1));
+$('fwd').onclick  = () => runFrom(Math.min(chunks.length - 1, idx + 1));
+$('secSelect').onchange = e => runFrom(Number(e.target.value) || 0);
+
+$('edit').onclick = () => {
+  stopPlayback(true);
+  paused = true;
+  ctx?.suspend().catch(()=>{});
+  audioEl?.pause();
+  wake?.release?.();
+  document.body.classList.remove('reading');
+};
+
+$('spd').oninput = e => {
+  $('spdv').textContent = fmt(e.target.value);
+  ls.set('ra.spd', e.target.value);
+};
+$('spd').onchange = () => {
+  clearPrefetch();
+  if (document.body.classList.contains('reading') && !paused) runFrom(idx);
+};
+$('voice').onchange = e => {
+  ls.set('ra.voice', e.target.value);
+  clearPrefetch();
+};
 $('text').oninput = e => ls.set('ra.text', e.target.value);
-if ('mediaSession' in navigator) for (const [a,f] of [['play','pp'],['pause','pp'],['previoustrack','back'],['nexttrack','fwd']]) navigator.mediaSession.setActionHandler(a, ()=>$(f).click());
+
+addEventListener('keydown', e => {
+  if (!document.body.classList.contains('reading')) return;
+  if (e.key === 'ArrowLeft') $('back').click();
+  else if (e.key === 'ArrowRight') $('fwd').click();
+  else if (e.key === ' ') { e.preventDefault(); $('pp').click(); }
+});
+
+if ('mediaSession' in navigator){
+  for (const [a,f] of [['play','pp'],['pause','pp'],['previoustrack','back'],['nexttrack','fwd']]){
+    navigator.mediaSession.setActionHandler(a, ()=>$(f).click());
+  }
+}
 </script>
 </body>
 </html>
