@@ -6,592 +6,471 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1b2224">
 <meta name="color-scheme" content="dark light">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Readaloud">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" type="image/png" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-180.png">
 <style>
 :root{--bg:#1b2224;--panel:#242d30;--ink:#e9e6dc;--dim:#93a0a0;--acc:#e8c779;--acc-ink:#1b2224;--line:#364145;--hl:#2f3d36}
 @media (prefers-color-scheme:light){:root{--bg:#f3f1ea;--panel:#e8e5da;--ink:#1d2527;--dim:#67726f;--acc:#2c5b52;--acc-ink:#f3f1ea;--line:#cfcbbd;--hl:#dbe6d2}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0;overscroll-behavior:none}
-body{background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif;display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);touch-action:manipulation;-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif;display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
 header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
-h1{font:600 20px Georgia,serif;margin:0;flex:1}
+h1{font:600 20px Georgia,serif;margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button,select,input[type=text]{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-height:42px}
 button{cursor:pointer}
 button:active{filter:brightness(1.15)}
 button.primary{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
 button.ghost{padding:6px 10px;min-height:34px;font-size:13px}
-button:disabled{opacity:.5;cursor:not-allowed}
-:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 main{flex:1;min-height:0;display:flex;flex-direction:column}
-#setup{padding:12px 16px calc(12px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;overflow-y:auto}
+#setup{padding:12px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
-.box-title{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);display:flex;justify-content:space-between;align-items:center}
+.box-title{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);display:flex;justify-content:space-between;align-items:center;gap:8px}
 #libList{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}
-.book{flex:0 0 auto;min-width:190px;max-width:260px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}
+.book{flex:0 0 auto;width:210px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}
 .book.active{border-color:var(--acc)}
 .book b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .book small{color:var(--dim);font-size:12px}
-.book .acts{display:flex;gap:6px;margin-top:4px}
+.book .acts{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}
 textarea{min-height:170px;flex:1;width:100%;resize:vertical;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:14px;font:17px/1.55 Georgia,serif}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.row label{color:var(--dim);font-size:14px;display:flex;align-items:center;gap:6px}
-.tests{display:flex;gap:6px;flex-wrap:wrap}
-#status{color:var(--dim);font-size:14px;min-height:20px;overflow-wrap:anywhere}
+.tests{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+#status{color:var(--dim);font-size:14px;min-height:20px}
 #status.err{color:#e08a7a}
-#bar{height:5px;background:var(--line);border-radius:3px;overflow:hidden;display:none}
-#bar i{display:block;height:100%;width:0;background:var(--acc)}
-#reader{display:none;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:16px 18px 24px;font:19px/1.65 Georgia,serif}
-#reader p{margin:0 0 .5em;padding:6px 10px;border-radius:8px;cursor:pointer;max-width:72ch}
-#reader p.h{font-weight:700;font-size:1.15em;margin-top:.9em;border-left:3px solid var(--acc)}
+#reader{display:none;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:16px 18px 28px;font:19px/1.65 Georgia,serif}
+#reader p{margin:0 0 .55em;padding:7px 10px;border-radius:8px;cursor:pointer;max-width:72ch}
+#reader p.h{font-weight:700;font-size:1.15em;margin-top:.95em;border-left:3px solid var(--acc)}
 #reader p.cur{background:var(--hl)}
 #reader p.done{color:var(--dim)}
 #ctl{display:none;gap:8px;align-items:center;padding:10px 16px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--bg);flex-wrap:wrap}
-#ctl .grow{flex:1;min-width:140px;display:flex;align-items:center;gap:8px;color:var(--dim);font-size:12px}
-#ctl input[type=range]{flex:1;accent-color:var(--acc)}
 #secSelect{max-width:220px;min-width:130px;font-size:13px;padding:6px 10px}
+#prog{color:var(--dim);font-size:13px;white-space:nowrap}
 body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #reader{display:block}
-@media (prefers-reduced-motion:no-preference){#bar i{transition:width .2s}}
 </style>
 </head>
 <body>
 <header>
   <h1 id="hdrTitle">Readaloud</h1>
-  <button id="openLibBtn" class="ghost" type="button" hidden>Library</button>
+  <button id="libBtn" class="ghost" type="button">Library</button>
 </header>
 <main>
   <section id="setup">
     <div class="box">
       <div class="box-title">
-        <span>Saved Audiobooks (Instant Replay)</span>
-        <button id="newBookBtn" class="ghost" type="button">+ New Script</button>
+        <span>Saved Audiobooks (Instant Resume)</span>
+        <button id="newBtn" class="ghost" type="button">+ New</button>
       </div>
-      <div id="libList"><small style="color:var(--dim)">No saved audiobooks yet.</small></div>
+      <div id="libList"><small style="color:var(--dim)">No saved books yet.</small></div>
     </div>
 
     <div class="row">
-      <input id="title" type="text" placeholder="Audiobook title (e.g., Jurisprudence - Unit 1)" style="flex:1;min-width:200px" aria-label="Title">
-      <select id="voice" aria-label="Voice">
-        <option value="af_heart">Heart (US, F)</option><option value="af_bella">Bella (US, F)</option><option value="af_nicole">Nicole (US, F)</option><option value="af_sarah">Sarah (US, F)</option><option value="af_sky">Sky (US, F)</option>
-        <option value="am_adam">Adam (US, M)</option><option value="am_michael">Michael (US, M)</option><option value="am_fenrir">Fenrir (US, M)</option>
-        <option value="bf_emma">Emma (UK, F)</option><option value="bf_isabella">Isabella (UK, F)</option><option value="bm_george">George (UK, M)</option><option value="bm_fable">Fable (UK, M)</option>
+      <input id="title" type="text" placeholder="Title (e.g., Jurisprudence - Ch. 1)" style="flex:1;min-width:180px">
+      <select id="engine" aria-label="TTS Engine">
+        <option value="webspeech" selected>Fast OS Voice (Zero Lag)</option>
+        <option value="piper-url">Piper Worker (Custom URL)</option>
       </select>
-      <label><input type="checkbox" id="skip" checked> Skip [bracketed notes]</label>
+      <select id="voice" aria-label="Voice"></select>
+    </div>
+
+    <div id="piperRow" class="row" hidden>
+      <input id="piperUrl" type="text" placeholder="Optional Piper/ONNX worker module URL" style="flex:1">
     </div>
 
     <div class="box">
-      <div class="box-title"><span>Quick Voice Tests</span><span id="testStatus">Tap to preview</span></div>
+      <div class="box-title"><span>Voice Tests</span><span id="testLbl">Tap to test</span></div>
       <div class="tests" id="voiceTests"></div>
     </div>
 
-    <textarea id="text" placeholder="Paste your full study script here. Use # Headings to create jumpable sections. [pause] adds a 1s silence." aria-label="Script"></textarea>
+    <textarea id="text" placeholder="Paste study notes here. Use # Headings for sections you can jump to."></textarea>
 
-    <div id="bar"><i></i></div>
-    <div id="status">Voice model not loaded yet.</div>
     <div class="row">
-      <button id="build" class="primary" type="button" style="flex:1">Create &amp; Save Audiobook</button>
-      <button id="cancelBuild" type="button" hidden>Cancel</button>
+      <label style="color:var(--dim);font-size:14px;display:flex;align-items:center;gap:6px">
+        <input type="checkbox" id="skip" checked> Skip [brackets]
+      </label>
+      <label style="color:var(--dim);font-size:14px;display:flex;align-items:center;gap:6px">
+        Speed <select id="rate" style="min-height:36px;padding:4px 8px">
+          <option value="0.85">0.85x</option>
+          <option value="1" selected>1.0x</option>
+          <option value="1.15">1.15x</option>
+          <option value="1.3">1.3x</option>
+          <option value="1.5">1.5x</option>
+        </select>
+      </label>
+    </div>
+
+    <div id="status">Ready.</div>
+    <div class="row">
+      <button id="saveRead" class="primary" type="button" style="flex:1">Save &amp; Read</button>
+      <button id="saveOnly" type="button">Save Only</button>
     </div>
   </section>
+
   <section id="reader"></section>
 </main>
 
 <div id="ctl">
-  <button id="back" type="button" aria-label="Previous section">&#9198;</button>
-  <button id="pp" type="button" class="primary" style="min-width:84px">Pause</button>
-  <button id="fwd" type="button" aria-label="Next section">&#9197;</button>
+  <button id="back" type="button" aria-label="Previous">&#9198;</button>
+  <button id="pp" type="button" class="primary" style="min-width:82px">Pause</button>
+  <button id="fwd" type="button" aria-label="Next">&#9197;</button>
   <select id="secSelect" aria-label="Jump to section"></select>
-  <div class="grow">
-    <span id="tCur">0:00</span>
-    <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
-    <span id="tDur">0:00</span>
-  </div>
-  <select id="rate" aria-label="Playback speed" style="min-height:38px;padding:6px 8px">
-    <option value="0.8">0.8x</option>
-    <option value="1" selected>1.0x</option>
-    <option value="1.15">1.15x</option>
-    <option value="1.25">1.25x</option>
-    <option value="1.5">1.5x</option>
-  </select>
-  <button id="dlWav" type="button" title="Download WAV">WAV</button>
-  <button id="edit" type="button">Library</button>
+  <span id="prog">0/0</span>
+  <button id="exitRead" type="button">Library</button>
 </div>
-
-<audio id="player" playsinline></audio>
 
 <script type="module">
 const $ = id => document.getElementById(id);
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const fmtTime = s => {
-  if (!Number.isFinite(s) || s < 0) return '0:00';
-  const m = Math.floor(s / 60);
-  const sec = Math.floor(s % 60);
-  return `${m}:${String(sec).padStart(2, '0')}`;
-};
 
-const SAMPLE_VOICES = [
-  ['af_heart', 'Heart'],
-  ['af_bella', 'Bella'],
-  ['am_adam', 'Adam'],
-  ['am_michael', 'Michael'],
-  ['bf_emma', 'Emma'],
-  ['bm_george', 'George'],
-];
-
-/* ---------- IndexedDB for audiobooks ---------- */
-const DB_NAME = 'readaloud_books_v1';
+/* ---------- IndexedDB (lightweight metadata + scripts, no huge WAV freeze) ---------- */
+const DB_NAME = 'readaloud_lite_v1';
 function openDB(){
-  return new Promise((resolve, reject) => {
+  return new Promise((res, rej) => {
     const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains('books')) {
-        db.createObjectStore('books', { keyPath: 'id' });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onupgradeneeded = () => req.result.createObjectStore('books', { keyPath: 'id' });
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
   });
 }
-async function dbPut(book){
+const dbPut = async b => {
   const db = await openDB();
-  return new Promise((resolve, reject) => {
+  return new Promise((res, rej) => {
     const tx = db.transaction('books', 'readwrite');
-    tx.objectStore('books').put(book);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.objectStore('books').put(b);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
   });
-}
-async function dbGetAll(){
+};
+const dbAll = async () => {
   const db = await openDB();
-  return new Promise((resolve, reject) => {
+  return new Promise((res, rej) => {
     const tx = db.transaction('books', 'readonly');
-    const req = tx.objectStore('books').getAll();
-    req.onsuccess = () => resolve(req.result || []);
-    req.onerror = () => reject(req.error);
+    const r = tx.objectStore('books').getAll();
+    r.onsuccess = () => res(r.result || []); r.onerror = () => rej(r.error);
   });
-}
-async function dbDelete(id){
+};
+const dbDel = async id => {
   const db = await openDB();
-  return new Promise((resolve, reject) => {
+  return new Promise((res, rej) => {
     const tx = db.transaction('books', 'readwrite');
     tx.objectStore('books').delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+};
+
+/* ---------- State ---------- */
+let books = [];
+let activeBook = null;
+let segments = [];
+let sections = [];
+let idx = 0;
+let playing = false;
+let sessionToken = 0;
+let voices = [];
+let piperWorker = null;
+let piperAudioCtx = null;
+
+/* ---------- Voices & Quick Tests ---------- */
+function loadVoices(){
+  if (!('speechSynthesis' in window)) return;
+  voices = speechSynthesis.getVoices();
+  const sel = $('voice');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  const list = voices.length ? voices : [{ name: 'Default System Voice', lang: '' }];
+  list.forEach((v, i) => {
+    const opt = document.createElement('option');
+    opt.value = v.voiceURI || String(i);
+    opt.textContent = `${v.name}${v.lang ? ` (${v.lang})` : ''}`;
+    sel.appendChild(opt);
+  });
+  if (prev) sel.value = prev;
+  renderVoiceTests();
+}
+if ('speechSynthesis' in window){
+  loadVoices();
+  speechSynthesis.onvoiceschanged = loadVoices;
+}
+
+function renderVoiceTests(){
+  const wrap = $('voiceTests');
+  wrap.innerHTML = '';
+  const picks = voices.slice(0, 6);
+  if (!picks.length){
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'ghost'; b.textContent = 'Test Default';
+    b.onclick = () => speakTest(null, 'Default');
+    wrap.appendChild(b);
+    return;
+  }
+  picks.forEach(v => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ghost';
+    b.textContent = v.name.split(' ').slice(0, 2).join(' ');
+    b.onclick = () => {
+      $('voice').value = v.voiceURI;
+      speakTest(v, v.name);
+    };
+    wrap.appendChild(b);
   });
 }
 
-/* ---------- resilient networking ---------- */
-const HF = 'https://huggingface.co', MIRROR = 'https://hf-mirror.com';
-const nativeFetch = window.fetch.bind(window);
-window.fetch = async (input, init) => {
-  const rawUrl = typeof input === 'string' ? input : input?.url || '';
-  if (!rawUrl.startsWith(HF + '/')) return nativeFetch(input, init);
-  let err;
-  for (let a = 0; a < 4; a++){
-    const u = rawUrl.replace(HF, a < 2 ? HF : MIRROR);
-    try {
-      const r = await nativeFetch(typeof input === 'string' ? u : new Request(u, input), init);
-      if (r.status < 500) return r;
-      err = new Error('HTTP ' + r.status);
-    } catch(e){ err = e; }
-    await sleep(500 * (a + 1));
+function speakTest(voiceObj, label){
+  if ($('engine').value === 'piper-url'){
+    runPiperChunk(`Testing ${label} on Piper.`, () => { $('testLbl').textContent = 'Tap to test'; });
+    $('testLbl').textContent = `Piper: ${label}`;
+    return;
   }
-  throw err;
-};
-async function importKokoro(){
-  const urls = [
-    'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js',
-    'https://esm.sh/kokoro-js@1.2.1',
-    'https://unpkg.com/kokoro-js@1.2.1/dist/kokoro.web.js'
-  ];
-  let err;
-  for (const u of urls){ try { return await import(u); } catch(e){ err = e; } }
-  throw new Error('Could not load speech library (' + (err?.message || err) + ')');
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(`Testing ${label} for study notes.`);
+  if (voiceObj) u.voice = voiceObj;
+  u.rate = Number($('rate').value) || 1;
+  $('testLbl').textContent = `Playing ${label}`;
+  u.onend = u.onerror = () => { $('testLbl').textContent = 'Tap to test'; };
+  speechSynthesis.speak(u);
 }
 
-/* ---------- state ---------- */
-let KokoroTTS, tts = null;
-let books = [];
-let currentBook = null;
-let currentBlobUrl = null;
-let buildToken = 0;
-let previewAudio = null;
-
-/* ---------- voice tests ---------- */
-const testsWrap = $('voiceTests');
-SAMPLE_VOICES.forEach(([id, label]) => {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'ghost';
-  btn.textContent = `Test ${label}`;
-  btn.onclick = () => testVoice(id, label, btn);
-  testsWrap.appendChild(btn);
-});
-
-async function ensureTTS(){
-  if (tts) return true;
-  const st = $('status');
-  st.className = '';
-  $('bar').style.display = 'block';
-  try {
-    st.textContent = 'Loading speech engine…';
-    ({ KokoroTTS } = await importKokoro());
-    st.textContent = 'Loading Kokoro voice model (cached after first download)…';
-    const files = {};
-    tts = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
-      dtype: 'q8',
-      device: 'wasm',
-      progress_callback: p => {
-        if (p.status === 'progress' && p.file){
-          files[p.file] = p;
-          const v = Object.values(files);
-          const l = v.reduce((a,b)=>a+(b.loaded||0),0);
-          const t = v.reduce((a,b)=>a+(b.total||0),0);
-          if (t){
-            $('bar').firstElementChild.style.width = (100 * l / t) + '%';
-            st.textContent = `Downloading voice… ${Math.round(100 * l / t)}%`;
-          }
-        }
-      }
-    });
-    $('bar').style.display = 'none';
-    st.textContent = 'Voice model ready.';
-    return true;
-  } catch(e){
-    tts = null;
-    $('bar').style.display = 'none';
-    st.className = 'err';
-    st.textContent = 'Model load failed: ' + (e?.message || e);
-    return false;
-  }
-}
-
-async function testVoice(voiceId, label, btn){
-  $('voice').value = voiceId;
-  btn.disabled = true;
-  $('testStatus').textContent = `Testing ${label}…`;
-  try {
-    const ok = await ensureTTS();
-    if (!ok) return;
-    const out = await tts.generate(`Hi, this is ${label} reading your study notes.`, { voice: voiceId, speed: 1 });
-    const blob = encodeWav(out.audio, out.sampling_rate);
-    const url = URL.createObjectURL(blob);
-    if (previewAudio) { previewAudio.pause(); }
-    previewAudio = new Audio(url);
-    previewAudio.onended = () => { URL.revokeObjectURL(url); $('testStatus').textContent = 'Tap to preview'; };
-    await previewAudio.play();
-    $('testStatus').textContent = `Playing ${label}`;
-  } catch(e){
-    $('testStatus').textContent = 'Test failed';
-    $('status').className = 'err';
-    $('status').textContent = e?.message || e;
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-/* ---------- script parsing ---------- */
+/* ---------- Parsing ---------- */
 function parseScript(raw){
   const skip = $('skip').checked;
   const lines = raw.split(/\r?\n/);
-  const items = [];
-  for (let i = 0; i < lines.length; i++){
-    let l = lines[i].trim();
-    if (!l) continue;
-    if (/^\[pause\]$/i.test(l)){
-      if (items.length) items[items.length - 1].pause += 1.0;
-      continue;
-    }
-    if (/^([-*_=]\s*){3,}$/.test(l)) continue;
+  const out = [];
+  sections = [];
+  for (const rawLine of lines){
+    const l = rawLine.trim();
+    if (!l || /^\[pause\]$/i.test(l) || /^([-*_=]\s*){3,}$/.test(l)) continue;
     const isHead = /^#{1,6}\s/.test(l);
     let txt = l.replace(/^#{1,6}\s*/, '').replace(/^[-*•]\s+/, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
     if (skip) txt = txt.replace(/\[[^\]]*\]/g, '');
     txt = txt.replace(/[*_`~]+/g, '').replace(/\s+/g, ' ').trim();
-    if (!/[\p{L}\p{N}]/u.test(txt)) continue;
-    const nextBlank = i + 1 >= lines.length || !lines[i + 1].trim();
-    items.push({
-      text: txt,
-      head: isHead,
-      pause: isHead ? 0.85 : nextBlank ? 0.55 : 0.25
-    });
+    if (!txt) continue;
+    const startIdx = out.length;
+    out.push({ text: txt, head: isHead });
+    if (isHead) sections.push({ idx: startIdx, label: txt.slice(0, 48) });
   }
-  return items;
+  if (!sections.length && out.length){
+    for (let i = 0; i < out.length; i += 6){
+      sections.push({ idx: i, label: `Part ${sections.length + 1}: ${out[i].text.slice(0, 32)}` });
+    }
+  }
+  return out;
 }
 
-/* ---------- WAV encoding (16-bit mono PCM) ---------- */
-function encodeWav(samples, sampleRate){
-  const len = samples.length;
-  const buf = new ArrayBuffer(44 + len * 2);
-  const view = new DataView(buf);
-  const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + len * 2, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, len * 2, true);
-  let off = 44;
-  for (let i = 0; i < len; i++){
-    const s = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-    off += 2;
-  }
-  return new Blob([buf], { type: 'audio/wav' });
+/* ---------- Optional Piper Worker Adapter (non-blocking) ---------- */
+function ensurePiperWorker(){
+  const url = $('piperUrl').value.trim();
+  if (!url) return null;
+  if (piperWorker?._url === url) return piperWorker;
+  piperWorker?.terminate?.();
+  const w = new Worker(url, { type: 'module' });
+  w._url = url;
+  piperWorker = w;
+  return w;
 }
 
-/* ---------- one-shot audio creation ---------- */
-async function buildAudiobook(){
-  const raw = $('text').value.trim();
-  if (!raw){ $('status').className = 'err'; $('status').textContent = 'Paste a script first.'; return; }
-  const items = parseScript(raw);
-  if (!items.length){ $('status').className = 'err'; $('status').textContent = 'No readable text found.'; return; }
-
-  const ok = await ensureTTS();
-  if (!ok) return;
-
-  const token = ++buildToken;
-  const voice = $('voice').value;
-  const title = ($('title').value.trim() || items[0].text.slice(0, 48) || 'Untitled Audiobook');
-
-  $('build').disabled = true;
-  $('cancelBuild').hidden = false;
-  $('bar').style.display = 'block';
-  $('status').className = '';
-
-  const segments = [];
-  let sampleRate = 24000;
-  let totalSamples = 0;
-
-  try {
-    for (let i = 0; i < items.length; i++){
-      if (token !== buildToken) throw new Error('Cancelled');
-      const it = items[i];
-      $('bar').firstElementChild.style.width = ((i / items.length) * 100) + '%';
-      $('status').textContent = `Building audio ${i + 1} / ${items.length}: ${it.text.slice(0, 55)}…`;
-
-      const out = await tts.generate(it.text, { voice, speed: 1 });
-      if (token !== buildToken) throw new Error('Cancelled');
-      sampleRate = out.sampling_rate || sampleRate;
-
-      const startSec = totalSamples / sampleRate;
-      const pauseSamples = Math.round((it.pause || 0) * sampleRate);
-      const combined = new Float32Array(out.audio.length + pauseSamples);
-      combined.set(out.audio, 0);
-
-      segments.push({
-        text: it.text,
-        head: it.head,
-        start: startSec,
-        end: (totalSamples + out.audio.length) / sampleRate
-      });
-      segments[segments.length - 1]._audio = combined;
-      totalSamples += combined.length;
-
-      if (i % 3 === 0) await sleep(10); // yield to keep UI responsive
-    }
-
-    $('status').textContent = 'Merging into single WAV file…';
-    const full = new Float32Array(totalSamples);
-    let cursor = 0;
-    for (const seg of segments){
-      full.set(seg._audio, cursor);
-      cursor += seg._audio.length;
-      delete seg._audio;
-    }
-
-    const wavBlob = encodeWav(full, sampleRate);
-    const book = {
-      id: 'book_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-      title,
-      voice,
-      createdAt: Date.now(),
-      duration: totalSamples / sampleRate,
-      rawText: raw,
-      segments,
-      wavBlob
-    };
-
-    await dbPut(book);
-    await refreshLibrary();
-    $('bar').style.display = 'none';
-    $('status').textContent = `Saved "${title}" (${fmtTime(book.duration)}).`;
-    openBook(book);
-  } catch(e){
-    $('bar').style.display = 'none';
-    if (e?.message === 'Cancelled'){
-      $('status').textContent = 'Build cancelled.';
-    } else {
-      $('status').className = 'err';
-      $('status').textContent = 'Build failed: ' + (e?.message || e);
-    }
-  } finally {
-    $('build').disabled = false;
-    $('cancelBuild').hidden = true;
-  }
-}
-
-/* ---------- library & playback ---------- */
-async function refreshLibrary(){
-  books = await dbGetAll();
-  books.sort((a, b) => b.createdAt - a.createdAt);
-  const wrap = $('libList');
-  if (!books.length){
-    wrap.innerHTML = '<small style="color:var(--dim)">No saved audiobooks yet. Create one below.</small>';
-    $('openLibBtn').hidden = true;
+function runPiperChunk(text, onDone){
+  const w = ensurePiperWorker();
+  if (!w){
+    $('status').className = 'err';
+    $('status').textContent = 'Enter a Piper worker URL or switch back to Fast OS Voice.';
+    onDone?.();
     return;
   }
-  $('openLibBtn').hidden = false;
+  w.onmessage = e => {
+    const { samples, sampleRate } = e.data || {};
+    if (!samples) return onDone?.();
+    piperAudioCtx = piperAudioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const buf = piperAudioCtx.createBuffer(1, samples.length, sampleRate || 22050);
+    buf.copyToChannel(samples, 0);
+    const src = piperAudioCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(piperAudioCtx.destination);
+    src.onended = onDone;
+    src.start();
+  };
+  w.onerror = () => { $('status').className = 'err'; $('status').textContent = 'Piper worker error.'; onDone?.(); };
+  w.postMessage({ text, voice: $('voice').value, speed: Number($('rate').value) || 1 });
+}
+
+/* ---------- Playback (zero-freeze chunked loop) ---------- */
+function stopSpeech(){
+  sessionToken++;
+  playing = false;
+  $('pp').textContent = 'Play';
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+function highlight(i){
+  idx = i;
+  const kids = $('reader').children;
+  for (let j = 0; j < kids.length; j++){
+    kids[j].classList.toggle('cur', j === i);
+    kids[j].classList.toggle('done', j < i);
+  }
+  kids[i]?.scrollIntoView({ block: 'center', behavior: 'auto' });
+  $('prog').textContent = `${i + 1}/${segments.length}`;
+  if (sections.length){
+    let curSec = sections[0].idx;
+    for (const s of sections){ if (s.idx <= i) curSec = s.idx; else break; }
+    $('secSelect').value = String(curSec);
+  }
+}
+
+async function playFrom(startIdx){
+  stopSpeech();
+  const tok = sessionToken;
+  idx = Math.max(0, Math.min(startIdx, segments.length - 1));
+  playing = true;
+  $('pp').textContent = 'Pause';
+
+  for (let i = idx; i < segments.length; i++){
+    if (tok !== sessionToken || !playing) return;
+    highlight(i);
+    if (activeBook){
+      activeBook.lastIdx = i;
+      dbPut(activeBook).catch(()=>{});
+    }
+
+    const seg = segments[i];
+    if ($('engine').value === 'piper-url'){
+      await new Promise(res => runPiperChunk(seg.text, res));
+      continue;
+    }
+
+    await new Promise(res => {
+      const u = new SpeechSynthesisUtterance(seg.text);
+      const v = voices.find(x => x.voiceURI === $('voice').value);
+      if (v) u.voice = v;
+      u.rate = Number($('rate').value) || 1;
+      u.onend = u.onerror = res;
+      speechSynthesis.speak(u);
+    });
+  }
+
+  if (tok === sessionToken){
+    playing = false;
+    $('pp').textContent = 'Replay';
+    $('status').textContent = 'Finished.';
+  }
+}
+
+/* ---------- Library UI ---------- */
+async function refreshLibrary(){
+  books = await dbAll();
+  books.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const wrap = $('libList');
+  if (!books.length){
+    wrap.innerHTML = '<small style="color:var(--dim)">No saved books yet.</small>';
+    return;
+  }
   wrap.innerHTML = '';
   for (const b of books){
     const card = document.createElement('div');
-    card.className = 'book' + (currentBook?.id === b.id ? ' active' : '');
-    const dur = fmtTime(b.duration || 0);
+    card.className = 'book' + (activeBook?.id === b.id ? ' active' : '');
     card.innerHTML = `
-      <b title="${b.title.replace(/"/g,'&quot;')}">${b.title}</b>
-      <small>${b.voice} · ${dur} · ${b.segments?.length || 0} parts</small>
+      <b>${escapeHtml(b.title)}</b>
+      <small>${b.engine} · at ${(b.lastIdx || 0) + 1}/${b.count || 1}</small>
       <div class="acts">
-        <button type="button" class="primary ghost" data-play="${b.id}">Play</button>
-        <button type="button" class="ghost" data-load="${b.id}">Edit</button>
-        <button type="button" class="ghost" data-del="${b.id}">Delete</button>
+        <button type="button" class="primary ghost" data-play="${b.id}">Read</button>
+        <button type="button" class="ghost" data-edit="${b.id}">Edit</button>
+        <button type="button" class="ghost" data-del="${b.id}">Del</button>
       </div>
     `;
-    card.querySelector('[data-play]').onclick = () => openBook(b);
-    card.querySelector('[data-load]').onclick = () => {
+    card.querySelector('[data-play]').onclick = () => openBook(b, true);
+    card.querySelector('[data-edit]').onclick = () => {
+      activeBook = b;
       $('title').value = b.title;
-      $('voice').value = b.voice;
+      $('engine').value = b.engine || 'webspeech';
+      $('piperRow').hidden = $('engine').value !== 'piper-url';
+      $('piperUrl').value = b.piperUrl || '';
+      $('voice').value = b.voice || '';
+      $('rate').value = String(b.rate || 1);
       $('text').value = b.rawText || '';
-      $('status').textContent = `Loaded "${b.title}" into editor.`;
+      $('status').textContent = `Loaded "${b.title}".`;
+      refreshLibrary();
     };
     card.querySelector('[data-del]').onclick = async () => {
-      if (currentBook?.id === b.id) exitReader();
-      await dbDelete(b.id);
-      await refreshLibrary();
+      if (activeBook?.id === b.id){ stopSpeech(); document.body.classList.remove('reading'); activeBook = null; }
+      await dbDel(b.id);
+      refreshLibrary();
     };
     wrap.appendChild(card);
   }
 }
 
-const player = $('player');
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
-function openBook(book){
-  currentBook = book;
-  if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
-  currentBlobUrl = URL.createObjectURL(book.wavBlob);
-  player.src = currentBlobUrl;
-  player.playbackRate = Number($('rate').value) || 1;
-
+function openBook(book, autoPlay){
+  activeBook = book;
+  segments = parseScript(book.rawText || '');
+  if (!segments.length) return;
   $('hdrTitle').textContent = book.title;
+  $('engine').value = book.engine || 'webspeech';
+  $('piperRow').hidden = $('engine').value !== 'piper-url';
+  $('piperUrl').value = book.piperUrl || '';
+  if (book.voice) $('voice').value = book.voice;
+  $('rate').value = String(book.rate || 1);
+
   const reader = $('reader');
   reader.innerHTML = '';
+  segments.forEach((s, i) => {
+    const p = document.createElement('p');
+    p.textContent = s.text;
+    if (s.head) p.className = 'h';
+    p.onclick = () => playFrom(i);
+    reader.appendChild(p);
+  });
+
   const sel = $('secSelect');
   sel.innerHTML = '';
-
-  (book.segments || []).forEach((seg, i) => {
-    const p = document.createElement('p');
-    p.textContent = seg.text;
-    if (seg.head) p.className = 'h';
-    p.dataset.idx = String(i);
-    p.onclick = () => { player.currentTime = seg.start + 0.02; player.play().catch(()=>{}); };
-    reader.appendChild(p);
-
-    if (seg.head || i === 0){
-      const opt = document.createElement('option');
-      opt.value = String(seg.start);
-      opt.textContent = `${fmtTime(seg.start)} — ${seg.text.slice(0, 42)}`;
-      sel.appendChild(opt);
-    }
+  sections.forEach(s => {
+    const o = document.createElement('option');
+    o.value = String(s.idx);
+    o.textContent = s.label;
+    sel.appendChild(o);
   });
-  sel.hidden = sel.options.length <= 1;
+  sel.hidden = sections.length <= 1;
 
   document.body.classList.add('reading');
-  player.play().catch(()=>{});
+  const startAt = Math.min(book.lastIdx || 0, segments.length - 1);
+  highlight(startAt);
   refreshLibrary();
+  if (autoPlay) playFrom(startAt);
 }
 
-function exitReader(){
-  player.pause();
-  document.body.classList.remove('reading');
-  $('hdrTitle').textContent = 'Readaloud';
+async function saveCurrent(andRead){
+  const raw = $('text').value.trim();
+  if (!raw){ $('status').className = 'err'; $('status').textContent = 'Paste a script first.'; return; }
+  const parsed = parseScript(raw);
+  const title = $('title').value.trim() || parsed[0]?.text.slice(0, 44) || 'Untitled';
+  const book = {
+    id: activeBook?.id || ('b_' + Date.now()),
+    title,
+    engine: $('engine').value,
+    piperUrl: $('piperUrl').value.trim(),
+    voice: $('voice').value,
+    rate: Number($('rate').value) || 1,
+    rawText: raw,
+    count: parsed.length,
+    lastIdx: activeBook?.lastIdx || 0,
+    updatedAt: Date.now()
+  };
+  await dbPut(book);
+  await refreshLibrary();
+  $('status').className = '';
+  $('status').textContent = `Saved "${title}".`;
+  if (andRead) openBook(book, true);
 }
 
-player.onplay = () => { $('pp').textContent = 'Pause'; };
-player.onpause = () => { $('pp').textContent = 'Play'; };
-player.onloadedmetadata = () => { $('tDur').textContent = fmtTime(player.duration); };
-player.ontimeupdate = () => {
-  const t = player.currentTime || 0;
-  const d = player.duration || currentBook?.duration || 1;
-  $('tCur').textContent = fmtTime(t);
-  $('tDur').textContent = fmtTime(d);
-  $('seek').value = String(Math.round((t / d) * 1000));
-
-  const segs = currentBook?.segments || [];
-  let active = 0;
-  for (let i = 0; i < segs.length; i++){
-    if (t >= segs[i].start) active = i;
-    else break;
-  }
-  const ps = $('reader').children;
-  for (let j = 0; j < ps.length; j++){
-    ps[j].classList.toggle('cur', j === active);
-    ps[j].classList.toggle('done', j < active);
-  }
+$('engine').onchange = () => { $('piperRow').hidden = $('engine').value !== 'piper-url'; };
+$('saveRead').onclick = () => saveCurrent(true);
+$('saveOnly').onclick = () => saveCurrent(false);
+$('newBtn').onclick = () => { activeBook = null; $('title').value = ''; $('text').value = ''; $('status').textContent = 'New script.'; refreshLibrary(); };
+$('libBtn').onclick = () => { stopSpeech(); document.body.classList.remove('reading'); $('hdrTitle').textContent = 'Readaloud'; };
+$('exitRead').onclick = () => { stopSpeech(); document.body.classList.remove('reading'); $('hdrTitle').textContent = 'Readaloud'; };
+$('pp').onclick = () => {
+  if (playing) stopSpeech();
+  else playFrom(idx);
 };
-
-$('seek').oninput = () => {
-  const d = player.duration || currentBook?.duration || 0;
-  player.currentTime = (Number($('seek').value) / 1000) * d;
-};
-$('pp').onclick = () => { if (player.paused) player.play().catch(()=>{}); else player.pause(); };
-$('back').onclick = () => {
-  const segs = currentBook?.segments || [];
-  const t = player.currentTime || 0;
-  const prev = [...segs].reverse().find(s => s.start < t - 1.5);
-  player.currentTime = prev ? prev.start : 0;
-};
-$('fwd').onclick = () => {
-  const segs = currentBook?.segments || [];
-  const t = player.currentTime || 0;
-  const next = segs.find(s => s.start > t + 0.3);
-  if (next) player.currentTime = next.start;
-};
-$('secSelect').onchange = e => {
-  player.currentTime = Number(e.target.value) || 0;
-  player.play().catch(()=>{});
-};
-$('rate').onchange = () => { player.playbackRate = Number($('rate').value) || 1; };
-$('dlWav').onclick = () => {
-  if (!currentBook?.wavBlob) return;
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(currentBook.wavBlob);
-  a.download = (currentBook.title || 'audiobook').replace(/[^a-z0-9_-]+/gi, '_') + '.wav';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-};
-$('edit').onclick = exitReader;
-$('openLibBtn').onclick = () => { document.body.classList.remove('reading'); $('setup').scrollTo({ top: 0, behavior: 'smooth' }); };
-$('newBookBtn').onclick = () => { $('title').value = ''; $('text').value = ''; $('status').textContent = 'Ready for new script.'; };
-$('build').onclick = buildAudiobook;
-$('cancelBuild').onclick = () => { buildToken++; };
-
-addEventListener('keydown', e => {
-  if (!document.body.classList.contains('reading')) return;
-  if (e.key === 'ArrowLeft') $('back').click();
-  else if (e.key === 'ArrowRight') $('fwd').click();
-  else if (e.key === ' ') { e.preventDefault(); $('pp').click(); }
-});
+$('back').onclick = () => playFrom(Math.max(0, idx - 1));
+$('fwd').onclick = () => playFrom(Math.min(segments.length - 1, idx + 1));
+$('secSelect').onchange = e => playFrom(Number(e.target.value) || 0);
 
 refreshLibrary();
 </script>
