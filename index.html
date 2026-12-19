@@ -980,10 +980,71 @@
       return parts.filter(p => p.speakText.length > 0);
     }
 
-    /* ---------- Google Docs Import (Per-Tab Separate Books) ---------- */
+    /* ---------- Google Docs Import & Live Sync (Per-Tab Separate Books) ---------- */
     function formatGdocText(txt) {
       return txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
         .map((l, i) => (i === 0 || (l.length < 70 && !/[.!?]$/.test(l) && /^[A-Z0-9]/.test(l)) ? `# ${l}` : l)).join('\n\n');
+    }
+
+    async function fetchGdocTab(docId, tabParam) {
+      const exportUrl = `https://docs.google.com/document/d/${docId}/export?format=txt${tabParam ? `&tab=${encodeURIComponent(tabParam)}` : ''}`;
+      const res = await fetch(exportUrl, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.text();
+    }
+
+    async function saveGdocBook({ docId, tabId, title, rawText }) {
+      const formatted = formatGdocText(rawText);
+      const parts = parseMarkdownParts(formatted);
+      const bookId = `gdoc_${docId}_${tabId || 'main'}`;
+      const contentHash = hashString(`${formatted}|${$('engine').value}|${$('voice').value}|${$('apiUrl').value.trim()}`);
+      const existing = books.find(b => b.id === bookId);
+      const unchanged = existing && existing.contentHash === contentHash;
+
+      const book = {
+        id: bookId,
+        gdocId: docId,
+        gdocTabId: tabId || null,
+        title: title || existing?.title || parts[0]?.title || `Doc ${docId.slice(0, 8)}`,
+        engine: existing?.engine || $('engine').value,
+        apiUrl: existing?.apiUrl || $('apiUrl').value.trim(),
+        voice: existing?.voice || $('voice').value,
+        rate: existing?.rate || Number($('rate').value) || 1,
+        rawText: formatted,
+        contentHash,
+        parts: unchanged ? existing.parts : parts,
+        batches: unchanged ? (existing.batches || {}) : {},
+        timestamps: unchanged ? (existing.timestamps || null) : null,
+        lastIdx: existing?.lastIdx || 0,
+        lastTime: existing?.lastTime || 0,
+        updatedAt: Date.now()
+      };
+      await dbPut('books', book);
+      return { book, updated: !unchanged };
+    }
+
+    async function syncGdocsOnStartup() {
+      if (!navigator.onLine) return;
+      const gdocBooks = books.filter(b => b.gdocId);
+      if (!gdocBooks.length) return;
+      let updatedCount = 0;
+      for (const b of gdocBooks) {
+        try {
+          const txt = await fetchGdocTab(b.gdocId, b.gdocTabId);
+          const res = await saveGdocBook({
+            docId: b.gdocId,
+            tabId: b.gdocTabId,
+            title: b.title,
+            rawText: txt
+          });
+          if (res.updated) updatedCount++;
+        } catch { }
+      }
+      if (updatedCount > 0) {
+        await refreshLibrary();
+        $('status').className = '';
+        $('status').textContent = `Live sync: updated ${updatedCount} Google Doc book(s).`;
+      }
     }
 
     $('importDoc').onclick = async () => {
@@ -993,44 +1054,22 @@
       const docId = match[1];
       const tabMatch = rawUrl.match(/[?&#]tab=([a-zA-Z0-9._-]+)/);
       const tabParam = tabMatch ? tabMatch[1] : null;
-      const exportUrl = `https://docs.google.com/document/d/${docId}/export?format=txt${tabParam ? `&tab=${encodeURIComponent(tabParam)}` : ''}`;
 
       $('status').className = ''; $('status').textContent = tabParam ? `Importing Google Doc tab (${tabParam})…` : 'Importing Google Doc…';
       try {
-        const res = await fetch(exportUrl);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const txt = await res.text();
-        const formatted = formatGdocText(txt);
-        const parts = parseMarkdownParts(formatted);
-        const baseTitle = $('title').value.trim() || parts[0]?.title || `Doc ${docId.slice(0, 8)}`;
-        const title = tabParam ? `${baseTitle} (${tabParam})` : baseTitle;
-        const bookId = `gdoc_${docId}_${tabParam || 'main'}`;
-        const contentHash = hashString(`${formatted}|${$('engine').value}|${$('voice').value}|${$('apiUrl').value.trim()}`);
-        const existing = books.find(b => b.id === bookId);
-        const unchanged = existing && existing.contentHash === contentHash;
-
-        const book = {
-          id: bookId,
-          title,
-          engine: $('engine').value,
-          apiUrl: $('apiUrl').value.trim(),
-          voice: $('voice').value,
-          rate: Number($('rate').value) || 1,
-          rawText: formatted,
-          contentHash,
-          parts: unchanged ? existing.parts : parts,
-          batches: unchanged ? (existing.batches || {}) : {},
-          timestamps: unchanged ? (existing.timestamps || null) : null,
-          lastIdx: unchanged ? (existing.lastIdx || 0) : 0,
-          lastTime: unchanged ? (existing.lastTime || 0) : 0,
-          updatedAt: Date.now()
-        };
-        await dbPut('books', book);
+        const txt = await fetchGdocTab(docId, tabParam);
+        const baseTitle = $('title').value.trim();
+        const { book } = await saveGdocBook({
+          docId,
+          tabId: tabParam,
+          title: baseTitle ? (tabParam ? `${baseTitle} (${tabParam})` : baseTitle) : null,
+          rawText: txt
+        });
         await refreshLibrary();
-        $('text').value = formatted;
-        $('title').value = title;
+        $('text').value = book.rawText;
+        $('title').value = book.title;
         activeBook = book;
-        $('status').textContent = `Saved "${title}" as a separate audiobook in Saved Books.`;
+        $('status').textContent = `Saved "${book.title}" as a separate book (live sync enabled).`;
       } catch (e) {
         $('status').className = 'err';
         $('status').textContent = `Doc import failed (CORS/permissions): ${e?.message || e}`;
@@ -1331,7 +1370,7 @@
             $('apiRow').hidden = $('engine').value !== 'endpoint'; $('apiUrl').value = b.apiUrl || '';
             $('voice').value = b.voice || 'af_heart';
             $('text').value = b.rawText || '';
-            refreshLibrary();
+            refreshLibrary().then(() => syncGdocsOnStartup());
           };
           card.querySelector('[data-del]').onclick = async () => {
             if (activeBook?.id === b.id) { pause(); document.body.classList.remove('reading'); activeBook = null; }
@@ -1360,7 +1399,7 @@
       const clamped = Math.min(Math.max(0, startIdx), (book.parts?.length || 1) - 1);
       highlightPart(clamped);
       document.body.classList.add('reading');
-      refreshLibrary();
+      refreshLibrary().then(() => syncGdocsOnStartup());
       if (autoPlay) playFromPart(clamped, startSec);
     }
 
@@ -1602,7 +1641,7 @@
     $('saveOnly').onclick = () => saveCurrent(false);
     $('newBtn').onclick = () => {
       activeBook = null; $('title').value = ''; $('gdocUrl').value = ''; $('text').value = '';
-      refreshLibrary();
+      refreshLibrary().then(() => syncGdocsOnStartup());
     };
     $('libBtn').onclick = $('exitRead').onclick = () => { pause(); document.body.classList.remove('reading'); $('hdrTitle').textContent = 'Readaloud'; };
     $('pp').onclick = () => playing ? pause() : resume();
@@ -1610,7 +1649,7 @@
     $('fwd').onclick = () => playFromPart(Math.min((activeBook?.parts?.length || 1) - 1, idx + 1), 0);
     $('secSelect').onchange = e => playFromPart(Number(e.target.value) || 0, 0);
 
-    refreshLibrary();
+    refreshLibrary().then(() => syncGdocsOnStartup());
     dbGet('model_cache', MODEL_ID).then(cached => {
       if (cached) {
         $('modelBar').style.width = '100%';
