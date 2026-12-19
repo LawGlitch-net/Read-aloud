@@ -500,8 +500,6 @@
         <input id="apiUrl" type="url" placeholder="POST JSON {text,voice,speed} -> audio/wav endpoint" style="flex:1">
       </div>
 
-      <div id="docTabsBar" aria-label="Document Tabs"></div>
-
       <textarea id="text"
         placeholder="# Part 1: Title&#10;Markdown headings (# / ##) split parts into 5-chunk batches.&#10;&#10;# Part 2: Next Topic&#10;Paste script or import from Google Docs above."></textarea>
 
@@ -1003,21 +1001,36 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const txt = await res.text();
         const formatted = formatGdocText(txt);
-        const tabName = tabParam ? `Tab ${tabParam}` : `Tab ${docTabs.length + 1}`;
+        const parts = parseMarkdownParts(formatted);
+        const baseTitle = $('title').value.trim() || parts[0]?.title || `Doc ${docId.slice(0, 8)}`;
+        const title = tabParam ? `${baseTitle} (${tabParam})` : baseTitle;
+        const bookId = `gdoc_${docId}_${tabParam || 'main'}`;
+        const contentHash = hashString(`${formatted}|${$('engine').value}|${$('voice').value}|${$('apiUrl').value.trim()}`);
+        const existing = books.find(b => b.id === bookId);
+        const unchanged = existing && existing.contentHash === contentHash;
 
-        if ($('text').value.trim().length > 0) {
-          docTabs[activeTabIdx].rawText = $('text').value;
-          docTabs.push({ id: tabParam || ('t' + Date.now()), title: tabName, rawText: formatted });
-          activeTabIdx = docTabs.length - 1;
-        } else {
-          docTabs[activeTabIdx].id = tabParam || docTabs[activeTabIdx].id;
-          docTabs[activeTabIdx].title = tabParam ? tabName : docTabs[activeTabIdx].title;
-          docTabs[activeTabIdx].rawText = formatted;
-        }
+        const book = {
+          id: bookId,
+          title,
+          engine: $('engine').value,
+          apiUrl: $('apiUrl').value.trim(),
+          voice: $('voice').value,
+          rate: Number($('rate').value) || 1,
+          rawText: formatted,
+          contentHash,
+          parts: unchanged ? existing.parts : parts,
+          batches: unchanged ? (existing.batches || {}) : {},
+          timestamps: unchanged ? (existing.timestamps || null) : null,
+          lastIdx: unchanged ? (existing.lastIdx || 0) : 0,
+          lastTime: unchanged ? (existing.lastTime || 0) : 0,
+          updatedAt: Date.now()
+        };
+        await dbPut('books', book);
+        await refreshLibrary();
         $('text').value = formatted;
-        renderDocTabs();
-        if (!$('title').value.trim()) $('title').value = `Doc ${docId.slice(0, 8)}`;
-        $('status').textContent = `Imported Google Doc${tabParam ? ` (${tabParam})` : ''} into its own tab. Save to create separate audiobooks per tab.`;
+        $('title').value = title;
+        activeBook = book;
+        $('status').textContent = `Saved "${title}" as a separate audiobook in Saved Books.`;
       } catch (e) {
         $('status').className = 'err';
         $('status').textContent = `Doc import failed (CORS/permissions): ${e?.message || e}`;
@@ -1314,12 +1327,9 @@
           card.querySelector('[data-play]').onclick = () => openBook(b, true, p?.idx ?? b.lastIdx ?? 0, p?.timeSec ?? b.lastTime ?? 0);
           card.querySelector('[data-ab]').onclick = () => openAudiobookPage(b);
           card.querySelector('[data-edit]').onclick = () => {
-            activeBook = b; $('title').value = b.docTitle || b.title; $('engine').value = b.engine || 'kokoro-auto';
+            activeBook = b; $('title').value = b.title; $('engine').value = b.engine || 'kokoro-auto';
             $('apiRow').hidden = $('engine').value !== 'endpoint'; $('apiUrl').value = b.apiUrl || '';
             $('voice').value = b.voice || 'af_heart';
-            docTabs = [{ id: b.tabId || 't1', title: b.tabTitle || 'Main', rawText: b.rawText || '' }];
-            activeTabIdx = 0;
-            renderDocTabs();
             $('text').value = b.rawText || '';
             refreshLibrary();
           };
@@ -1549,49 +1559,30 @@
     };
 
     async function saveCurrent(andRead) {
-      docTabs[activeTabIdx].rawText = $('text').value;
-      const nonEmptyTabs = docTabs.filter(t => t.rawText.trim().length > 0);
-      if (!nonEmptyTabs.length) { $('status').className = 'err'; $('status').textContent = 'Paste Markdown or import a Google Doc first.'; return; }
-
-      const baseTitle = $('title').value.trim();
-      const docGroupId = activeBook?.docGroupId || ('doc_' + Date.now());
-      let firstBook = null;
-
-      for (let i = 0; i < nonEmptyTabs.length; i++) {
-        const tab = nonEmptyTabs[i];
-        const raw = tab.rawText.trim();
-        const contentHash = hashString(`${raw}|${$('engine').value}|${$('voice').value}|${$('apiUrl').value.trim()}`);
-        const isSingle = nonEmptyTabs.length === 1;
-        const bookId = isSingle ? (activeBook?.id || ('b_' + Date.now())) : `${docGroupId}_${tab.id}`;
-        const existing = books.find(b => b.id === bookId);
-        const unchanged = existing && existing.contentHash === contentHash && Array.isArray(existing.parts);
-        const parts = unchanged ? existing.parts : parseMarkdownParts(raw);
-        const docTitle = baseTitle || parts[0]?.title || 'Untitled';
-        const title = isSingle ? docTitle : `${docTitle} — ${tab.title}`;
-
-        const book = {
-          id: bookId,
-          docGroupId,
-          docTitle,
-          tabId: tab.id,
-          tabTitle: tab.title,
-          title, engine: $('engine').value, apiUrl: $('apiUrl').value.trim(),
-          voice: $('voice').value, rate: Number($('rate').value) || 1,
-          rawText: raw, contentHash, parts,
-          batches: unchanged ? (existing.batches || {}) : {},
-          timestamps: unchanged ? (existing.timestamps || null) : null,
-          lastIdx: unchanged ? (existing.lastIdx || 0) : 0,
-          lastTime: unchanged ? (existing.lastTime || 0) : 0,
-          updatedAt: Date.now()
-        };
-        await dbPut('books', book);
-        if (i === activeTabIdx || !firstBook) firstBook = book;
-      }
-
+      const raw = $('text').value.trim();
+      if (!raw) { $('status').className = 'err'; $('status').textContent = 'Paste Markdown or import a Google Doc first.'; return; }
+      const contentHash = hashString(`${raw}|${$('engine').value}|${$('voice').value}|${$('apiUrl').value.trim()}`);
+      const unchanged = activeBook && activeBook.contentHash === contentHash && Array.isArray(activeBook.parts);
+      const parts = unchanged ? activeBook.parts : parseMarkdownParts(raw);
+      const title = $('title').value.trim() || parts[0]?.title || 'Untitled';
+      const book = {
+        id: activeBook?.id || ('b_' + Date.now()),
+        title, engine: $('engine').value, apiUrl: $('apiUrl').value.trim(),
+        voice: $('voice').value, rate: Number($('rate').value) || 1,
+        rawText: raw, contentHash, parts,
+        batches: unchanged ? (activeBook.batches || {}) : {},
+        timestamps: unchanged ? (activeBook.timestamps || null) : null,
+        lastIdx: unchanged ? (activeBook.lastIdx || 0) : 0,
+        lastTime: unchanged ? (activeBook.lastTime || 0) : 0,
+        updatedAt: Date.now()
+      };
+      await dbPut('books', book);
       await refreshLibrary();
       $('status').className = '';
-      $('status').textContent = `Saved ${nonEmptyTabs.length} tab audiobook(s) for "${baseTitle || firstBook.docTitle}".`;
-      if (andRead && firstBook) openBook(firstBook, true, firstBook.lastIdx || 0, firstBook.lastTime || 0);
+      $('status').textContent = unchanged
+        ? `Reused cached book "${title}" (${parts.length} parts).`
+        : `Saved "${title}" (${parts.length} parts).`;
+      if (andRead) openBook(book, true, book.lastIdx || 0, book.lastTime || 0);
     }
 
     $('probeBtn').onclick = probeMirrors;
@@ -1611,7 +1602,6 @@
     $('saveOnly').onclick = () => saveCurrent(false);
     $('newBtn').onclick = () => {
       activeBook = null; $('title').value = ''; $('gdocUrl').value = ''; $('text').value = '';
-      docTabs = [{ id: 't1', title: 'Tab 1', rawText: '' }]; activeTabIdx = 0; renderDocTabs();
       refreshLibrary();
     };
     $('libBtn').onclick = $('exitRead').onclick = () => { pause(); document.body.classList.remove('reading'); $('hdrTitle').textContent = 'Readaloud'; };
