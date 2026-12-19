@@ -28,9 +28,10 @@ button.ghost{padding:6px 10px;min-height:34px;font-size:13px}
 main{flex:1;min-height:0;display:flex;flex-direction:column}
 #setup{padding:12px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
-.box-title{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);display:flex;justify-content:space-between;align-items:center;gap:8px}
+.box-title{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .meter{height:7px;background:var(--bg);border-radius:999px;overflow:hidden;border:1px solid var(--line)}
 .meter>i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#fileLog{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--dim);max-height:110px;overflow-y:auto;white-space:pre-line}
 #libList{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}
 .book{flex:0 0 auto;width:230px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}
 .book.active{border-color:var(--acc)}
@@ -39,7 +40,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .book .acts{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}
 textarea{min-height:160px;flex:1;width:100%;resize:vertical;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:14px;font:17px/1.55 Georgia,serif}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-#status{color:var(--dim);font-size:14px;min-height:20px}
+#status{color:var(--dim);font-size:14px;min-height:20px;overflow-wrap:anywhere}
 #status.err{color:#e08a7a}
 #reader{display:none;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:16px 18px 28px;font:19px/1.65 Georgia,serif}
 #reader .part{margin:0 0 14px;padding:10px 12px;border-radius:10px;cursor:pointer;max-width:74ch;border-left:3px solid transparent}
@@ -67,10 +68,15 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
   <section id="setup">
     <div class="box">
       <div class="box-title">
-        <span id="modelState">Model Cache: Checking…</span>
-        <button id="cacheModelBtn" class="ghost" type="button">Cache Model</button>
+        <span id="modelState">Model Cache: Idle</span>
+        <div class="row" style="gap:6px">
+          <button id="probeBtn" class="ghost" type="button">Probe Mirrors</button>
+          <button id="cacheModelBtn" class="ghost" type="button">Fetch &amp; Cache</button>
+          <button id="resetCacheBtn" class="ghost" type="button">Reset Cache</button>
+        </div>
       </div>
       <div class="meter"><i id="modelBar"></i></div>
+      <div id="fileLog">No fetch telemetry yet.</div>
     </div>
 
     <div id="resumeBanner" class="box" hidden>
@@ -83,7 +89,7 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
 
     <div class="box">
       <div class="box-title">
-        <span>Saved Books (Cached Audio + Metadata)</span>
+        <span>Saved Books (5-Chunk Audio + Metadata)</span>
         <button id="newBtn" class="ghost" type="button">+ New</button>
       </div>
       <div id="libList"><small style="color:var(--dim)">No saved books yet.</small></div>
@@ -167,11 +173,12 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
 
 <script type="module">
 const $ = id => document.getElementById(id);
-const RESUME_KEY = 'ra.resume.v4';
-const PROGRESS_KEY = 'ra.progress.v4';
-const DB_NAME = 'readaloud_v4';
+const RESUME_KEY = 'ra.resume.v5';
+const PROGRESS_KEY = 'ra.progress.v5';
+const DB_NAME = 'readaloud_v5';
 const BATCH_SIZE = 5;
 const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
+const HF_HOSTS = ['https://huggingface.co', 'https://hf-mirror.com'];
 const standalone = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -222,7 +229,7 @@ $('sheetNo').onclick = () => { $('sheet').style.display = 'none'; localStorage.s
 $('guideOk').onclick = () => { $('guide').style.display = 'none'; };
 if (isIOS) setTimeout(showInstall, 1200);
 
-/* ---------- IndexedDB (books + model_cache) ---------- */
+/* ---------- IndexedDB ---------- */
 function openDB() {
   return new Promise((res, rej) => {
     const req = indexedDB.open(DB_NAME, 1);
@@ -268,31 +275,119 @@ const dbDel = async (store, key) => {
   });
 };
 
-/* ---------- Worker TTS (WebGPU -> WASM off main thread) ---------- */
+/* ---------- Mirror Probing & Cache Reset ---------- */
+const fmtMB = bytes => `${(bytes / 1048576).toFixed(1)} MB`;
+async function probeMirrors() {
+  const path = `/${MODEL_ID}/resolve/main/config.json`;
+  const lines = [];
+  for (const host of HF_HOSTS) {
+    const t0 = performance.now();
+    try {
+      const res = await fetch(host + path, { method: 'GET', cache: 'no-store' });
+      lines.push(`${host} -> HTTP ${res.status} (${Math.round(performance.now() - t0)} ms)`);
+    } catch (e) {
+      lines.push(`${host} -> FAILED (${e?.message || e})`);
+    }
+  }
+  $('fileLog').textContent = lines.join('\n');
+}
+async function resetModelCaches() {
+  if ('caches' in window) {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys.filter(k => /onnx|transformers|hf|ort|wasm/i.test(k)).map(k => caches.delete(k))
+    );
+  }
+  await dbDel('model_cache', MODEL_ID).catch(() => {});
+  if (ttsWorker) { ttsWorker.terminate(); ttsWorker = null; }
+  workerReady = false;
+  $('modelBar').style.width = '0%';
+  $('modelState').textContent = 'Model Cache: Cleared';
+  $('fileLog').textContent = 'Cleared browser model caches and IndexedDB record.';
+}
+
+/* ---------- Worker TTS with Mirror Rewrite + Real Telemetry ---------- */
 let ttsWorker = null;
 let workerReady = false;
-let modelCached = false;
 let reqSeq = 0;
 const pending = new Map();
 
 function ensureWorker() {
   if (ttsWorker) return ttsWorker;
   const code = `
+    const HOSTS = ['https://huggingface.co', 'https://hf-mirror.com'];
+    const nativeFetch = self.fetch.bind(self);
+    let activeHost = HOSTS[0];
+
+    self.fetch = async (input, init) => {
+      const rawUrl = typeof input === 'string' ? input : input?.url || '';
+      if (!rawUrl.startsWith('https://huggingface.co/') && !rawUrl.startsWith('https://hf-mirror.com/')) {
+        return nativeFetch(input, init);
+      }
+      const suffix = rawUrl.replace(/^https:\/\/(huggingface\.co|hf-mirror\.com)/, '');
+      let lastErr = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const host = HOSTS[attempt % HOSTS.length];
+        const url = host + suffix;
+        try {
+          const res = await nativeFetch(typeof input === 'string' ? url : new Request(url, input), init);
+          if (res.ok || res.status === 206) {
+            activeHost = host;
+            return res;
+          }
+          lastErr = new Error('HTTP ' + res.status + ' from ' + host);
+        } catch (err) {
+          lastErr = new Error((err?.message || String(err)) + ' (' + host + ')');
+        }
+        await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+      }
+      throw lastErr || new Error('All mirrors failed');
+    };
+
     let tts = null, activeDevice = null;
     self.onmessage = async (e) => {
       const { id, type, payload } = e.data;
+      const files = new Map();
+      const emit = (stage, pctOverride) => {
+        const list = [...files.values()];
+        const loaded = list.reduce((a, b) => a + (b.loaded || 0), 0);
+        const total = list.reduce((a, b) => a + (b.total || 0), 0);
+        const pct = typeof pctOverride === 'number'
+          ? pctOverride
+          : (total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0);
+        self.postMessage({
+          id, type: 'progress', pct, stage, loaded, total, host: activeHost,
+          files: list.map(f => ({ file: f.file, status: f.status, loaded: f.loaded, total: f.total }))
+        });
+      };
+
       try {
         if (type === 'init') {
           if (!tts) {
+            emit('Importing kokoro-js…', 5);
             const { KokoroTTS } = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');
             const hasWebGPU = typeof navigator !== 'undefined' && !!navigator.gpu;
             const device = hasWebGPU ? 'webgpu' : 'wasm';
             const dtype = hasWebGPU ? 'fp32' : 'q8';
-            self.postMessage({ id, type: 'progress', pct: 20, label: 'Loading ' + device.toUpperCase() + ' runtime…' });
-            tts = await KokoroTTS.from_pretrained(payload.modelId, { dtype, device });
+            emit('Loading ' + device.toUpperCase() + ' (' + dtype + ')…', 12);
+            tts = await KokoroTTS.from_pretrained(payload.modelId, {
+              dtype,
+              device,
+              progress_callback: (p) => {
+                const key = p.file || p.name || 'weights';
+                const prev = files.get(key) || { file: key, loaded: 0, total: 0, status: 'init' };
+                files.set(key, {
+                  file: key,
+                  status: p.status || prev.status,
+                  loaded: typeof p.loaded === 'number' ? p.loaded : prev.loaded,
+                  total: typeof p.total === 'number' ? p.total : prev.total
+                });
+                emit((p.status || 'fetch') + ': ' + key);
+              }
+            });
             activeDevice = device;
           }
-          self.postMessage({ id, type: 'done', data: { device: activeDevice } });
+          self.postMessage({ id, type: 'done', data: { device: activeDevice, host: activeHost } });
         } else if (type === 'synth') {
           if (!tts) throw new Error('Model not initialized');
           const out = await tts.generate(payload.text, { voice: payload.voice, speed: payload.speed });
@@ -300,7 +395,12 @@ function ensureWorker() {
           self.postMessage({ id, type: 'done', data: { samples: copy, sr: out.sampling_rate || 24000 } }, [copy.buffer]);
         }
       } catch (err) {
-        self.postMessage({ id, type: 'error', error: err?.message || String(err) });
+        self.postMessage({
+          id, type: 'error',
+          error: err?.message || String(err),
+          host: activeHost,
+          files: [...files.values()]
+        });
       }
     };
   `;
@@ -309,12 +409,11 @@ function ensureWorker() {
   ttsWorker = new Worker(url, { type: 'module' });
   URL.revokeObjectURL(url);
   ttsWorker.onmessage = e => {
-    const { id, type, data, error, pct, label } = e.data;
-    const entry = pending.get(id);
+    const entry = pending.get(e.data.id);
     if (!entry) return;
-    if (type === 'progress') entry.onProgress?.(pct, label);
-    else if (type === 'done') { pending.delete(id); entry.resolve(data); }
-    else if (type === 'error') { pending.delete(id); entry.reject(new Error(error)); }
+    if (e.data.type === 'progress') entry.onProgress?.(e.data);
+    else if (e.data.type === 'done') { pending.delete(e.data.id); entry.resolve(e.data.data); }
+    else if (e.data.type === 'error') { pending.delete(e.data.id); entry.reject(e.data); }
   };
   return ttsWorker;
 }
@@ -328,39 +427,44 @@ function callWorker(type, payload, onProgress) {
   });
 }
 
+function renderFileTelemetry(msg) {
+  const rows = (msg.files || []).map(f =>
+    `${f.status || 'req'}  ${f.file}  ${fmtMB(f.loaded || 0)} / ${f.total ? fmtMB(f.total) : '?'}`
+  );
+  const summary = `Host: ${msg.host || 'n/a'} · ${fmtMB(msg.loaded || 0)} / ${msg.total ? fmtMB(msg.total) : '?'}`;
+  $('fileLog').textContent = [summary, ...rows].join('\n');
+}
+
 async function preloadAndCacheModel(force = false) {
   const bar = $('modelBar');
   const label = $('modelState');
   if (!force) {
     const cached = await dbGet('model_cache', MODEL_ID);
     if (cached && workerReady) {
-      modelCached = true;
       bar.style.width = '100%';
-      label.textContent = `Model Cache: Ready in IndexedDB (${cached.device})`;
+      label.textContent = `Model Cache: Ready (${cached.device})`;
       return true;
     }
   }
-  bar.style.width = '10%';
-  label.textContent = 'Model Cache: Downloading & initializing…';
+  bar.style.width = '5%';
+  label.textContent = 'Model Cache: Fetching…';
   try {
-    const res = await callWorker('init', { modelId: MODEL_ID }, (pct, msg) => {
-      bar.style.width = `${pct}%`;
-      label.textContent = `Model Cache: ${msg}`;
+    const res = await callWorker('init', { modelId: MODEL_ID }, msg => {
+      bar.style.width = `${msg.pct || 5}%`;
+      label.textContent = `Model Cache: ${msg.pct || 0}% — ${msg.stage || ''}`;
+      renderFileTelemetry(msg);
     });
     workerReady = true;
-    modelCached = true;
-    // Record manifest/hydration entry in IndexedDB so startup knows it is cached
-    await dbPut('model_cache', {
-      key: MODEL_ID,
-      device: res.device,
-      version: '1.2.1',
-      cachedAt: Date.now()
-    });
+    await dbPut('model_cache', { key: MODEL_ID, device: res.device, host: res.host, cachedAt: Date.now() });
     bar.style.width = '100%';
-    label.textContent = `Model Cache: Cached in IndexedDB (${res.device})`;
+    label.textContent = `Model Cache: Ready (${res.device} via ${res.host})`;
     return true;
-  } catch (e) {
-    label.textContent = `Model Cache: Fallback/Error (${e?.message || e})`;
+  } catch (err) {
+    bar.style.width = '0%';
+    label.textContent = 'Model Cache: Fetch Failed';
+    renderFileTelemetry(err);
+    $('status').className = 'err';
+    $('status').textContent = `Model fetch failed: ${err?.error || err?.message || err}. Use Piper/Custom API or OS Voice fallback.`;
     return false;
   }
 }
@@ -447,7 +551,7 @@ $('importDoc').onclick = async () => {
   }
 };
 
-/* ---------- 5-Chunk Batch Synthesis & Book Persistence ---------- */
+/* ---------- 5-Chunk Batch Synthesis ---------- */
 async function ensureBatchAudio(book, batchIdx) {
   book.batches = book.batches || {};
   const existing = book.batches[batchIdx];
@@ -461,12 +565,13 @@ async function ensureBatchAudio(book, batchIdx) {
   const rate = Number($('rate').value) || book.rate || 1;
   const voice = book.voice || 'af_heart';
 
-  if (engine === 'kokoro-auto') await preloadAndCacheModel(false);
+  if (engine === 'kokoro-auto') {
+    const ready = await preloadAndCacheModel(false);
+    if (!ready) throw new Error('Kokoro model unavailable');
+  }
 
-  const pieceArrays = [];
-  const offsets = [];
-  let sr = 24000;
-  let cursorSec = 0;
+  const pieceArrays = [], offsets = [];
+  let sr = 24000, cursorSec = 0;
 
   for (let i = 0; i < slice.length; i++) {
     const part = slice[i];
@@ -492,9 +597,12 @@ async function ensureBatchAudio(book, batchIdx) {
     }
   }
 
-  const merged = concatFloat32(pieceArrays);
-  const blob = floatToWavBlob(merged, sr);
-  const entry = { blob, offsets, duration: cursorSec, createdAt: Date.now() };
+  const entry = {
+    blob: floatToWavBlob(concatFloat32(pieceArrays), sr),
+    offsets,
+    duration: cursorSec,
+    createdAt: Date.now()
+  };
   book.batches[batchIdx] = entry;
   await dbPut('books', book);
   return entry;
@@ -630,7 +738,6 @@ async function playFromPart(targetIdx, startSec = 0) {
     const batchIdx = Math.floor(idx / BATCH_SIZE);
     const entry = await ensureBatchAudio(activeBook, batchIdx);
     if (!entry || tok !== sessionToken) return;
-
     const offsetMeta = entry.offsets?.find(o => o.partIdx === idx);
     const seekSec = startSec > 0 ? startSec : (offsetMeta?.startSec || 0);
 
@@ -741,17 +848,11 @@ async function saveCurrent(andRead) {
   const unchanged = activeBook && activeBook.contentHash === contentHash && Array.isArray(activeBook.parts);
   const parts = unchanged ? activeBook.parts : parseMarkdownParts(raw);
   const title = $('title').value.trim() || parts[0]?.title || 'Untitled';
-
   const book = {
     id: activeBook?.id || ('b_' + Date.now()),
-    title,
-    engine: $('engine').value,
-    apiUrl: $('apiUrl').value.trim(),
-    voice: $('voice').value,
-    rate: Number($('rate').value) || 1,
-    rawText: raw,
-    contentHash,
-    parts,
+    title, engine: $('engine').value, apiUrl: $('apiUrl').value.trim(),
+    voice: $('voice').value, rate: Number($('rate').value) || 1,
+    rawText: raw, contentHash, parts,
     batches: unchanged ? (activeBook.batches || {}) : {},
     lastIdx: unchanged ? (activeBook.lastIdx || 0) : 0,
     lastTime: unchanged ? (activeBook.lastTime || 0) : 0,
@@ -766,7 +867,9 @@ async function saveCurrent(andRead) {
   if (andRead) openBook(book, true, book.lastIdx || 0, book.lastTime || 0);
 }
 
+$('probeBtn').onclick = probeMirrors;
 $('cacheModelBtn').onclick = () => preloadAndCacheModel(true);
+$('resetCacheBtn').onclick = resetModelCaches;
 $('engine').onchange = () => { $('apiRow').hidden = $('engine').value !== 'endpoint'; };
 $('testVoice').onclick = () => {
   const temp = {
@@ -787,7 +890,12 @@ $('fwd').onclick = () => playFromPart(Math.min((activeBook?.parts?.length || 1) 
 $('secSelect').onchange = e => playFromPart(Number(e.target.value) || 0, 0);
 
 refreshLibrary();
-preloadAndCacheModel(false);
+dbGet('model_cache', MODEL_ID).then(cached => {
+  if (cached) {
+    $('modelBar').style.width = '100%';
+    $('modelState').textContent = `Model Cache: Recorded (${cached.device} via ${cached.host || 'HF'})`;
+  }
+}).catch(() => {});
 </script>
 </body>
 </html>
