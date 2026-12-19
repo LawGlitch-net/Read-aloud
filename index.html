@@ -21,7 +21,7 @@ html,body{height:100%;margin:0;overscroll-behavior:none}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif;display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
 header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
 h1{font:600 20px Georgia,serif;margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-button,select,input[type=text]{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-height:42px}
+button,select,input[type=text],input[type=url]{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-height:42px}
 button{cursor:pointer}
 button:active{filter:brightness(1.15)}
 button.primary{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
@@ -36,18 +36,17 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .book b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .book small{color:var(--dim);font-size:12px}
 .book .acts{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}
-textarea{min-height:160px;flex:1;width:100%;resize:vertical;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:14px;font:17px/1.55 Georgia,serif}
+textarea{min-height:170px;flex:1;width:100%;resize:vertical;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:14px;font:17px/1.55 Georgia,serif}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.tests{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
 #status{color:var(--dim);font-size:14px;min-height:20px}
 #status.err{color:#e08a7a}
 #reader{display:none;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:16px 18px 28px;font:19px/1.65 Georgia,serif}
-#reader p{margin:0 0 .55em;padding:7px 10px;border-radius:8px;cursor:pointer;max-width:72ch}
-#reader p.h{font-weight:700;font-size:1.15em;margin-top:.95em;border-left:3px solid var(--acc)}
-#reader p.cur{background:var(--hl)}
-#reader p.done{color:var(--dim)}
+#reader .part{margin:0 0 14px;padding:10px 12px;border-radius:10px;cursor:pointer;max-width:74ch;border-left:3px solid transparent}
+#reader .part h2,#reader .part h3{margin:0 0 6px;font-size:1.12em}
+#reader .part.cur{background:var(--hl);border-left-color:var(--acc)}
+#reader .part.done{color:var(--dim)}
 #ctl{display:none;gap:8px;align-items:center;padding:10px 16px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--bg);flex-wrap:wrap}
-#secSelect{max-width:210px;min-width:120px;font-size:13px;padding:6px 10px}
+#secSelect{max-width:240px;min-width:140px;font-size:13px;padding:6px 10px}
 #prog{color:var(--dim);font-size:13px;white-space:nowrap}
 body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #reader{display:block}
 #sheet{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;display:none;gap:12px;align-items:center;z-index:20;box-shadow:0 8px 30px rgba(0,0,0,.4)}
@@ -60,13 +59,13 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
 <body>
 <header>
   <h1 id="hdrTitle">Readaloud</h1>
-  <button id="installBtn" class="ghost" type="button">Install</button>
+  <button id="install" class="ghost" type="button" hidden>Install app</button>
   <button id="libBtn" class="ghost" type="button">Library</button>
 </header>
 <main>
   <section id="setup">
     <div id="resumeBanner" class="box" hidden>
-      <div class="box-title"><span>Continue Where You Left Off</span></div>
+      <div class="box-title"><span>Resume Last Session</span></div>
       <div class="row" style="justify-content:space-between">
         <span id="resumeText" style="font-size:14px"></span>
         <button id="resumeNow" class="primary ghost" type="button">Resume</button>
@@ -82,42 +81,44 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
     </div>
 
     <div class="row">
-      <input id="title" type="text" placeholder="Title (e.g., Jurisprudence - Ch. 1)" style="flex:1;min-width:180px">
-      <select id="engine" aria-label="Engine">
-        <option value="audio" selected>Background Audio (WAV/MP3 File)</option>
-        <option value="webspeech">Fast OS Voice (Foreground)</option>
+      <input id="gdocUrl" type="url" placeholder="Paste Google Docs link (Anyone with link can view)" style="flex:1;min-width:220px">
+      <button id="importDoc" type="button">Import Doc</button>
+    </div>
+
+    <div class="row">
+      <input id="title" type="text" placeholder="Book title" style="flex:1;min-width:170px">
+      <select id="engine" aria-label="Voice Engine">
+        <option value="kokoro" selected>Kokoro Neural (WASM)</option>
+        <option value="endpoint">Piper / Custom TTS API (WAV)</option>
+        <option value="webspeech">OS Voice (Foreground fallback)</option>
       </select>
-      <select id="voice" aria-label="Voice"></select>
+      <select id="voice" aria-label="Voice">
+        <option value="af_heart">Heart (US, F)</option>
+        <option value="af_bella">Bella (US, F)</option>
+        <option value="af_nicole">Nicole (US, F)</option>
+        <option value="am_adam">Adam (US, M)</option>
+        <option value="am_michael">Michael (US, M)</option>
+        <option value="bf_emma">Emma (UK, F)</option>
+        <option value="bm_george">George (UK, M)</option>
+      </select>
     </div>
+
+    <div id="apiRow" class="row" hidden>
+      <input id="apiUrl" type="url" placeholder="POST JSON {text,voice,speed} -> audio/wav endpoint" style="flex:1">
+    </div>
+
+    <textarea id="text" placeholder="# Part 1: Title&#10;Markdown headings (# / ##) split parts for navigation.&#10;&#10;# Part 2: Next Topic&#10;Paste script or import from Google Docs above."></textarea>
 
     <div class="row">
-      <label class="ghost" style="display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer">
-        Attach pre-rendered WAV/MP3 for background play
-        <input id="audioFile" type="file" accept="audio/*" hidden>
-      </label>
-      <span id="audioFileName" style="color:var(--dim);font-size:13px"></span>
-    </div>
-
-    <div class="box">
-      <div class="box-title"><span>Voice Tests</span><span id="testLbl">Tap to test</span></div>
-      <div class="tests" id="voiceTests"></div>
-    </div>
-
-    <textarea id="text" placeholder="Paste study notes here. Use # Headings for sections you can jump to."></textarea>
-
-    <div class="row">
-      <label style="color:var(--dim);font-size:14px;display:flex;align-items:center;gap:6px">
-        <input type="checkbox" id="skip" checked> Skip [brackets]
-      </label>
       <label style="color:var(--dim);font-size:14px;display:flex;align-items:center;gap:6px">
         Speed <select id="rate" style="min-height:36px;padding:4px 8px">
           <option value="0.85">0.85x</option>
           <option value="1" selected>1.0x</option>
           <option value="1.15">1.15x</option>
           <option value="1.3">1.3x</option>
-          <option value="1.5">1.5x</option>
         </select>
       </label>
+      <button id="testVoice" class="ghost" type="button">Test Voice</button>
     </div>
 
     <div id="status">Ready.</div>
@@ -131,10 +132,10 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
 </main>
 
 <div id="ctl">
-  <button id="back" type="button" aria-label="Previous">&#9198;</button>
+  <button id="back" type="button" aria-label="Previous part">&#9198;</button>
   <button id="pp" type="button" class="primary" style="min-width:82px">Pause</button>
-  <button id="fwd" type="button" aria-label="Next">&#9197;</button>
-  <select id="secSelect" aria-label="Jump to section"></select>
+  <button id="fwd" type="button" aria-label="Next part">&#9197;</button>
+  <select id="secSelect" aria-label="Jump to Markdown part"></select>
   <span id="prog">0/0</span>
   <button id="exitRead" type="button">Library</button>
 </div>
@@ -143,70 +144,73 @@ body.reading #setup{display:none}body.reading #ctl{display:flex}body.reading #re
 
 <div id="sheet" role="dialog" aria-label="Install Readaloud">
   <img src="icon-192.png" alt="">
-  <div><b>Install Readaloud</b>Add to Home Screen for full-screen study &amp; offline shell.</div>
+  <div><b>Install Readaloud</b>Opens full screen and receives automatic updates.</div>
   <button id="sheetNo" class="ghost" type="button">Later</button>
   <button id="sheetYes" class="primary ghost" type="button">Install</button>
 </div>
-
-<div id="guide" role="dialog" aria-label="Install instructions">
+<div id="guide" role="dialog" aria-label="Add to Home Screen">
   <div class="card">
-    <b style="font-size:17px">Install Readaloud</b>
-    <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:14px">
-      <li>Open your browser menu (Share on iOS / ⋮ on Android).</li>
-      <li>Tap <b>Add to Home Screen</b> or <b>Install app</b>.</li>
-      <li>Confirm to launch from your home screen.</li>
-    </ol>
+    <b style="font-size:18px">Add Readaloud to Home Screen</b>
+    <p style="margin:0;color:var(--dim);font-size:14px">In Safari, tap Share → Add to Home Screen → Add.</p>
     <button id="guideOk" class="primary" type="button">Got it</button>
   </div>
 </div>
 
 <script type="module">
 const $ = id => document.getElementById(id);
-const RESUME_KEY = 'ra.resume.v1';
-const PROGRESS_KEY = 'ra.progress.v1';
-const DB_NAME = 'readaloud_pwa_v1';
-const isStandalone = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
+const RESUME_KEY = 'ra.resume.v3';
+const PROGRESS_KEY = 'ra.progress.v3';
+const DB_NAME = 'readaloud_v3';
+const standalone = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
-/* ---------- PWA Install ---------- */
-let deferredPrompt = null;
+/* ---------- Auto-Updating PWA ---------- */
+let dip = null;
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    reg.update().catch(() => {});
+    reg.addEventListener('updatefound', () => {
+      const nw = reg.installing;
+      if (!nw) return;
+      nw.addEventListener('statechange', () => {
+        if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+          nw.postMessage({ type: 'SKIP_WAITING' });
+        }
+      });
+    });
+  }).catch(() => {});
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  });
 }
-navigator.storage?.persist?.().catch(() => {});
 
-function updateInstallUI() {
-  $('installBtn').hidden = isStandalone;
+function showInstall() {
+  if (standalone || !/^https?:$/.test(location.protocol)) return;
+  if (!dip && !isIOS) return;
+  $('install').hidden = false;
+  if (Number(localStorage.getItem('ra.dismiss') || 0) > Date.now()) return;
+  $('sheet').style.display = 'flex';
 }
-updateInstallUI();
-
-addEventListener('beforeinstallprompt', e => {
-  e.preventDefault();
-  deferredPrompt = e;
-  updateInstallUI();
-  if (!isStandalone && Number(localStorage.getItem('ra.dismiss') || 0) < Date.now()) {
-    $('sheet').style.display = 'flex';
-  }
-});
-addEventListener('appinstalled', () => {
-  deferredPrompt = null;
-  $('installBtn').hidden = true;
+async function doInstall() {
   $('sheet').style.display = 'none';
-});
-
-async function triggerInstall() {
-  $('sheet').style.display = 'none';
-  if (deferredPrompt) {
-    deferredPrompt.prompt();
-    const res = await deferredPrompt.userChoice.catch(() => ({}));
-    deferredPrompt = null;
-    if (res.outcome === 'accepted') $('installBtn').hidden = true;
-    return;
+  if (dip) {
+    dip.prompt();
+    const r = await dip.userChoice.catch(() => ({}));
+    dip = null;
+    if (r.outcome === 'accepted') $('install').hidden = true;
+  } else if (isIOS) {
+    $('guide').style.display = 'flex';
   }
-  $('guide').style.display = 'flex';
 }
-$('installBtn').onclick = $('sheetYes').onclick = triggerInstall;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); dip = e; showInstall(); });
+addEventListener('appinstalled', () => { $('install').hidden = true; $('sheet').style.display = 'none'; });
+$('install').onclick = $('sheetYes').onclick = doInstall;
 $('sheetNo').onclick = () => { $('sheet').style.display = 'none'; localStorage.setItem('ra.dismiss', String(Date.now() + 3 * 864e5)); };
 $('guideOk').onclick = () => { $('guide').style.display = 'none'; };
+if (isIOS) setTimeout(showInstall, 1200);
 
 /* ---------- IndexedDB ---------- */
 function openDB() {
@@ -242,146 +246,153 @@ const dbDel = async id => {
   });
 };
 
-/* ---------- State ---------- */
+/* ---------- Google Docs Import ---------- */
+$('importDoc').onclick = async () => {
+  const rawUrl = $('gdocUrl').value.trim();
+  const match = rawUrl.match(/\/document\/d\/([a-zA-Z0-9-_]+)/);
+  if (!match) {
+    $('status').className = 'err';
+    $('status').textContent = 'Paste a valid Google Docs link (/document/d/<id>).';
+    return;
+  }
+  const docId = match[1];
+  const exportUrl = `https://docs.google.com/document/d/${docId}/export?format=txt`;
+  $('status').className = '';
+  $('status').textContent = 'Importing Google Doc…';
+  try {
+    const res = await fetch(exportUrl);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const txt = await res.text();
+    const md = txt
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(Boolean)
+      .map((l, i) => (i === 0 || (l.length < 70 && !/[.!?]$/.test(l) && /^[A-Z0-9]/.test(l)) ? `# ${l}` : l))
+      .join('\n\n');
+    $('text').value = md;
+    if (!$('title').value.trim()) $('title').value = `Doc ${docId.slice(0, 8)}`;
+    $('status').textContent = 'Imported Google Doc as Markdown parts.';
+  } catch (e) {
+    $('status').className = 'err';
+    $('status').textContent = `Could not fetch doc (check "Anyone with link can view" / CORS): ${e?.message || e}`;
+  }
+};
+
+/* ---------- Markdown-Only Parts ---------- */
+function parseMarkdownParts(raw) {
+  const lines = String(raw || '').split(/\r?\n/);
+  const parts = [];
+  let curTitle = 'Introduction';
+  let curLines = [];
+
+  const flush = () => {
+    const body = curLines.join('\n').trim();
+    if (body || parts.length) {
+      parts.push({ title: curTitle, body, speakText: `${curTitle}. ${body}`.trim() });
+    }
+    curLines = [];
+  };
+
+  for (const line of lines) {
+    const m = line.match(/^(#{1,6})\s+(.+)$/);
+    if (m) {
+      if (curLines.length || parts.length) flush();
+      curTitle = m[2].trim();
+    } else {
+      curLines.push(line);
+    }
+  }
+  flush();
+  return parts.filter(p => p.speakText.length > 0);
+}
+
+/* ---------- Neural TTS (Kokoro WASM + Endpoint) ---------- */
+let kokoro = null;
+async function getKokoro() {
+  if (kokoro) return kokoro;
+  const mod = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');
+  kokoro = await mod.KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype: 'q8', device: 'wasm' });
+  return kokoro;
+}
+function floatToWavBlob(samples, sampleRate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buf);
+  const write = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+  write(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); write(8, 'WAVE');
+  write(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  write(36, 'data'); view.setUint32(40, samples.length * 2, true);
+  let off = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    off += 2;
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+async function synthPartBlob(text, engine, voice, speed, apiUrl) {
+  if (engine === 'endpoint') {
+    const res = await fetch(apiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice, speed })
+    });
+    if (!res.ok) throw new Error(`TTS API ${res.status}`);
+    return await res.blob();
+  }
+  const model = await getKokoro();
+  const out = await model.generate(text, { voice, speed });
+  return floatToWavBlob(out.audio, out.sampling_rate || 24000);
+}
+
+/* ---------- Exact Progress + Background Audio ---------- */
 const bgAudio = $('bgAudio');
 let books = [];
 let activeBook = null;
-let audioUrl = null;
-let segments = [];
-let sections = [];
+let parts = [];
 let idx = 0;
 let playing = false;
 let sessionToken = 0;
-let voices = [];
-let pendingAudioBlob = null;
-let wakeLock = null;
+let partAudioUrl = null;
 let lastSaveAt = 0;
 
-/* ---------- Crash-Safe Resume Persistence ---------- */
-function readAllProgress() {
-  try { return JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}'); } catch { return {}; }
-}
-function readResumeSnapshot() {
-  try { return JSON.parse(localStorage.getItem(RESUME_KEY) || 'null'); } catch { return null; }
-}
-function saveExactProgress(force = false) {
+function readProgMap() { try { return JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}'); } catch { return {}; } }
+function readResume() { try { return JSON.parse(localStorage.getItem(RESUME_KEY) || 'null'); } catch { return null; } }
+function saveProgress(force = false) {
   if (!activeBook) return;
   const now = Date.now();
-  if (!force && now - lastSaveAt < 1500) return;
+  if (!force && now - lastSaveAt < 1000) return;
   lastSaveAt = now;
-
-  const timeSec = (activeBook.engine === 'audio' && bgAudio.src && Number.isFinite(bgAudio.currentTime))
-    ? bgAudio.currentTime
-    : (activeBook.lastTime || 0);
-
-  const all = readAllProgress();
-  all[activeBook.id] = { idx, timeSec, updatedAt: now };
-  try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(all)); } catch {}
-  try {
-    localStorage.setItem(RESUME_KEY, JSON.stringify({
-      bookId: activeBook.id, title: activeBook.title, idx, timeSec, updatedAt: now
-    }));
-  } catch {}
-
+  const timeSec = bgAudio.src && Number.isFinite(bgAudio.currentTime) ? bgAudio.currentTime : 0;
+  const map = readProgMap();
+  map[activeBook.id] = { idx, timeSec, updatedAt: now };
+  localStorage.setItem(PROGRESS_KEY, JSON.stringify(map));
+  localStorage.setItem(RESUME_KEY, JSON.stringify({ bookId: activeBook.id, title: activeBook.title, idx, timeSec, updatedAt: now }));
   activeBook.lastIdx = idx;
   activeBook.lastTime = timeSec;
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) saveExactProgress(true);
-  else if (playing && activeBook?.engine === 'audio') bgAudio.play().catch(() => {});
+  if (document.hidden) saveProgress(true);
+  else if (playing && bgAudio.src) bgAudio.play().catch(() => {});
 });
-addEventListener('pagehide', () => saveExactProgress(true));
-addEventListener('beforeunload', () => saveExactProgress(true));
-setInterval(() => { if (playing) saveExactProgress(false); }, 2000);
+addEventListener('pagehide', () => saveProgress(true));
+addEventListener('beforeunload', () => saveProgress(true));
+setInterval(() => { if (playing) saveProgress(false); }, 1500);
 
-/* ---------- Voices & Quick Tests ---------- */
-function loadVoices() {
-  if (!('speechSynthesis' in window)) return;
-  voices = speechSynthesis.getVoices();
-  const sel = $('voice');
-  const prev = sel.value;
-  sel.innerHTML = '';
-  const list = voices.length ? voices : [{ name: 'Default System Voice', voiceURI: 'default', lang: '' }];
-  list.forEach((v, i) => {
-    const opt = document.createElement('option');
-    opt.value = v.voiceURI || String(i);
-    opt.textContent = `${v.name}${v.lang ? ` (${v.lang})` : ''}`;
-    sel.appendChild(opt);
+function syncMedia() {
+  if (!('mediaSession' in navigator) || !activeBook) return;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: parts[idx]?.title || activeBook.title,
+    artist: activeBook.title,
+    artwork: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }]
   });
-  if (prev) sel.value = prev;
-  renderVoiceTests();
-}
-if ('speechSynthesis' in window) {
-  loadVoices();
-  speechSynthesis.onvoiceschanged = loadVoices;
-}
-function renderVoiceTests() {
-  const wrap = $('voiceTests');
-  wrap.innerHTML = '';
-  const picks = voices.slice(0, 5);
-  if (!picks.length) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'ghost'; b.textContent = 'Test Default';
-    b.onclick = () => speakTest(null, 'Default');
-    wrap.appendChild(b);
-    return;
-  }
-  picks.forEach(v => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'ghost';
-    b.textContent = v.name.split(' ').slice(0, 2).join(' ');
-    b.onclick = () => { $('voice').value = v.voiceURI; speakTest(v, v.name); };
-    wrap.appendChild(b);
-  });
-}
-function speakTest(voiceObj, label) {
-  if (!('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(`Testing ${label}.`);
-  if (voiceObj) u.voice = voiceObj;
-  u.rate = Number($('rate').value) || 1;
-  $('testLbl').textContent = `Playing ${label}`;
-  u.onend = u.onerror = () => { $('testLbl').textContent = 'Tap to test'; };
-  speechSynthesis.speak(u);
-}
-
-/* ---------- Parsing ---------- */
-function parseScript(raw) {
-  const skip = $('skip').checked;
-  const lines = raw.split(/\r?\n/);
-  const out = [];
-  sections = [];
-  for (const rawLine of lines) {
-    const l = rawLine.trim();
-    if (!l || /^\[pause\]$/i.test(l) || /^([-*_=]\s*){3,}$/.test(l)) continue;
-    const isHead = /^#{1,6}\s/.test(l);
-    let txt = l.replace(/^#{1,6}\s*/, '').replace(/^[-*•]\s+/, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
-    if (skip) txt = txt.replace(/\[[^\]]*\]/g, '');
-    txt = txt.replace(/[*_`~]+/g, '').replace(/\s+/g, ' ').trim();
-    if (!txt) continue;
-    const startIdx = out.length;
-    out.push({ text: txt, head: isHead });
-    if (isHead) sections.push({ idx: startIdx, label: txt.slice(0, 48) });
-  }
-  if (!sections.length && out.length) {
-    for (let i = 0; i < out.length; i += 6) {
-      sections.push({ idx: i, label: `Part ${sections.length + 1}: ${out[i].text.slice(0, 32)}` });
-    }
-  }
-  return out;
-}
-
-/* ---------- Wake Lock & MediaSession ---------- */
-async function requestWake() {
-  try { if ('wakeLock' in navigator && !wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
-}
-function releaseWake() {
-  try { wakeLock?.release?.(); wakeLock = null; } catch {}
-}
-function syncPositionState() {
-  if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
-  if (activeBook?.engine === 'audio' && Number.isFinite(bgAudio.duration) && bgAudio.duration > 0) {
+  navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+  navigator.mediaSession.setActionHandler('play', () => resume());
+  navigator.mediaSession.setActionHandler('pause', () => pause());
+  navigator.mediaSession.setActionHandler('previoustrack', () => playPart(Math.max(0, idx - 1), 0));
+  navigator.mediaSession.setActionHandler('nexttrack', () => playPart(Math.min(parts.length - 1, idx + 1), 0));
+  if (navigator.mediaSession.setPositionState && Number.isFinite(bgAudio.duration) && bgAudio.duration > 0) {
     try {
       navigator.mediaSession.setPositionState({
         duration: bgAudio.duration,
@@ -391,176 +402,167 @@ function syncPositionState() {
     } catch {}
   }
 }
-function syncMediaSession() {
-  if (!('mediaSession' in navigator) || !activeBook) return;
-  navigator.mediaSession.metadata = new MediaMetadata({
-    title: activeBook.title,
-    artist: segments[idx]?.text?.slice(0, 80) || 'Readaloud',
-    artwork: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }]
+
+function renderReader() {
+  const r = $('reader');
+  r.innerHTML = '';
+  const sel = $('secSelect');
+  sel.innerHTML = '';
+  parts.forEach((p, i) => {
+    const el = document.createElement('article');
+    el.className = 'part';
+    el.innerHTML = `<h2>${esc(p.title)}</h2><div>${esc(p.body).replace(/\n/g, '<br>')}</div>`;
+    el.onclick = () => playPart(i, 0);
+    r.appendChild(el);
+
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = `${i + 1}. ${p.title.slice(0, 44)}`;
+    sel.appendChild(opt);
   });
-  navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
-  navigator.mediaSession.setActionHandler('play', () => resumePlayback());
-  navigator.mediaSession.setActionHandler('pause', () => pausePlayback());
-  navigator.mediaSession.setActionHandler('previoustrack', () => jumpTo(Math.max(0, idx - 1)));
-  navigator.mediaSession.setActionHandler('nexttrack', () => jumpTo(Math.min(segments.length - 1, idx + 1)));
-  syncPositionState();
 }
 
-/* ---------- Playback Engine ---------- */
-function stopSpeechLoop() {
-  sessionToken++;
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
-}
-
-function highlight(i) {
-  idx = Math.max(0, Math.min(i, Math.max(0, segments.length - 1)));
+function highlightPart(i) {
+  idx = Math.max(0, Math.min(i, Math.max(0, parts.length - 1)));
   const kids = $('reader').children;
   for (let j = 0; j < kids.length; j++) {
     kids[j].classList.toggle('cur', j === idx);
     kids[j].classList.toggle('done', j < idx);
   }
   kids[idx]?.scrollIntoView({ block: 'center', behavior: 'auto' });
-  $('prog').textContent = `${idx + 1}/${segments.length}`;
-  if (sections.length) {
-    let curSec = sections[0].idx;
-    for (const s of sections) { if (s.idx <= idx) curSec = s.idx; else break; }
-    $('secSelect').value = String(curSec);
-  }
-  syncMediaSession();
+  $('secSelect').value = String(idx);
+  $('prog').textContent = `${idx + 1}/${parts.length}`;
+  syncMedia();
 }
 
-async function pausePlayback() {
+async function pause() {
   playing = false;
+  sessionToken++;
   $('pp').textContent = 'Play';
-  stopSpeechLoop();
   bgAudio.pause();
-  releaseWake();
-  saveExactProgress(true);
-  dbPut(activeBook).catch(() => {});
-  syncMediaSession();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  saveProgress(true);
+  if (activeBook) dbPut(activeBook).catch(() => {});
+  syncMedia();
 }
 
-async function resumePlayback() {
-  if (!activeBook || !segments.length) return;
+async function resume() {
+  if (!activeBook || !parts.length) return;
   playing = true;
   $('pp').textContent = 'Pause';
-  await requestWake();
-  if (activeBook.engine === 'audio' && bgAudio.src) {
+  if (activeBook.engine !== 'webspeech' && bgAudio.src) {
     bgAudio.playbackRate = Number($('rate').value) || 1;
     await bgAudio.play().catch(() => {});
-    syncMediaSession();
+    syncMedia();
     return;
   }
-  runWebSpeechFrom(idx);
+  playPart(idx, bgAudio.currentTime || 0);
 }
 
-function runWebSpeechFrom(startIdx) {
-  stopSpeechLoop();
+async function playPart(targetIdx, startSec = 0) {
+  if (!activeBook || !parts.length) return;
+  sessionToken++;
   const tok = sessionToken;
   playing = true;
   $('pp').textContent = 'Pause';
-  (async () => {
-    for (let i = startIdx; i < segments.length; i++) {
+  highlightPart(targetIdx);
+  saveProgress(true);
+
+  const engine = activeBook.engine || 'kokoro';
+  const rate = Number($('rate').value) || 1;
+
+  if (engine === 'webspeech' && 'speechSynthesis' in window) {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(parts[idx].speakText);
+    u.rate = rate;
+    u.onend = () => {
       if (tok !== sessionToken || !playing) return;
-      highlight(i);
-      saveExactProgress(true);
-      await new Promise(res => {
-        const u = new SpeechSynthesisUtterance(segments[i].text);
-        const v = voices.find(x => x.voiceURI === activeBook.voice);
-        if (v) u.voice = v;
-        u.rate = Number(activeBook.rate || $('rate').value) || 1;
-        u.onend = u.onerror = res;
-        speechSynthesis.speak(u);
-      });
-    }
-    if (tok === sessionToken) {
-      playing = false;
-      $('pp').textContent = 'Replay';
-      releaseWake();
-      saveExactProgress(true);
-      dbPut(activeBook).catch(() => {});
-    }
-  })();
+      if (idx + 1 < parts.length) playPart(idx + 1, 0);
+      else { playing = false; $('pp').textContent = 'Replay'; saveProgress(true); }
+    };
+    speechSynthesis.speak(u);
+    return;
+  }
+
+  try {
+    $('status').className = '';
+    $('status').textContent = `Synthesizing part ${idx + 1}/${parts.length}…`;
+    const blob = await synthPartBlob(parts[idx].speakText, engine, activeBook.voice || 'af_heart', rate, activeBook.apiUrl || '');
+    if (tok !== sessionToken) return;
+    if (partAudioUrl) URL.revokeObjectURL(partAudioUrl);
+    partAudioUrl = URL.createObjectURL(blob);
+    bgAudio.src = partAudioUrl;
+    bgAudio.playbackRate = rate;
+    bgAudio.onloadedmetadata = () => {
+      if (startSec > 0 && startSec < bgAudio.duration) bgAudio.currentTime = startSec;
+      bgAudio.play().catch(() => {});
+      syncMedia();
+    };
+    $('status').textContent = `Playing part ${idx + 1}/${parts.length}.`;
+  } catch (e) {
+    $('status').className = 'err';
+    $('status').textContent = `Neural TTS error: ${e?.message || e}`;
+    playing = false;
+    $('pp').textContent = 'Play';
+  }
 }
 
-function jumpTo(targetIdx) {
-  highlight(targetIdx);
-  if (activeBook?.engine === 'audio' && bgAudio.src && Number.isFinite(bgAudio.duration) && bgAudio.duration > 0) {
-    bgAudio.currentTime = (targetIdx / Math.max(1, segments.length)) * bgAudio.duration;
-    if (playing) bgAudio.play().catch(() => {});
-  } else if (playing) {
-    runWebSpeechFrom(targetIdx);
-  }
-  saveExactProgress(true);
-}
-
-bgAudio.ontimeupdate = () => {
-  if (!segments.length || !Number.isFinite(bgAudio.duration) || bgAudio.duration <= 0) return;
-  const exactIdx = Math.min(segments.length - 1, Math.max(0, Math.floor((bgAudio.currentTime / bgAudio.duration) * segments.length)));
-  if (exactIdx !== idx) {
-    highlight(exactIdx);
-    saveExactProgress(false);
-  }
-  syncPositionState();
-};
+bgAudio.ontimeupdate = () => { saveProgress(false); syncMedia(); };
 bgAudio.onended = () => {
-  playing = false;
-  $('pp').textContent = 'Replay';
-  releaseWake();
-  saveExactProgress(true);
-  dbPut(activeBook).catch(() => {});
+  if (!playing) return;
+  if (idx + 1 < parts.length) playPart(idx + 1, 0);
+  else { playing = false; $('pp').textContent = 'Replay'; saveProgress(true); if (activeBook) dbPut(activeBook).catch(() => {}); }
 };
 
-/* ---------- Library & Open ---------- */
+/* ---------- Library ---------- */
 async function refreshLibrary() {
   books = await dbAll();
   books.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  const allProg = readAllProgress();
+  const map = readProgMap();
   const wrap = $('libList');
   if (!books.length) {
     wrap.innerHTML = '<small style="color:var(--dim)">No saved books yet.</small>';
   } else {
     wrap.innerHTML = '';
     for (const b of books) {
-      const p = allProg[b.id];
+      const p = map[b.id];
       const partIdx = p?.idx ?? b.lastIdx ?? 0;
       const card = document.createElement('div');
       card.className = 'book' + (activeBook?.id === b.id ? ' active' : '');
       card.innerHTML = `
         <b>${esc(b.title)}</b>
-        <small>${b.engine === 'audio' ? 'BG Audio' : 'OS Voice'} · part ${partIdx + 1}/${b.count || 1}</small>
+        <small>${b.engine} · part ${partIdx + 1}/${b.partCount || 1}</small>
         <div class="acts">
           <button type="button" class="primary ghost" data-play="${b.id}">Resume</button>
           <button type="button" class="ghost" data-edit="${b.id}">Edit</button>
           <button type="button" class="ghost" data-del="${b.id}">Del</button>
         </div>
       `;
-      card.querySelector('[data-play]').onclick = () => openBook(b, true, p?.timeSec || 0);
+      card.querySelector('[data-play]').onclick = () => openBook(b, true, p?.idx ?? b.lastIdx ?? 0, p?.timeSec ?? b.lastTime ?? 0);
       card.querySelector('[data-edit]').onclick = () => {
         activeBook = b;
         $('title').value = b.title;
-        $('engine').value = b.engine || 'audio';
-        $('voice').value = b.voice || '';
-        $('rate').value = String(b.rate || 1);
+        $('engine').value = b.engine || 'kokoro';
+        $('apiRow').hidden = $('engine').value !== 'endpoint';
+        $('apiUrl').value = b.apiUrl || '';
+        $('voice').value = b.voice || 'af_heart';
         $('text').value = b.rawText || '';
-        $('audioFileName').textContent = b.audioBlob ? 'Saved audio attached' : '';
         refreshLibrary();
       };
       card.querySelector('[data-del]').onclick = async () => {
-        if (activeBook?.id === b.id) { pausePlayback(); document.body.classList.remove('reading'); activeBook = null; }
+        if (activeBook?.id === b.id) { pause(); document.body.classList.remove('reading'); activeBook = null; }
         await dbDel(b.id);
         refreshLibrary();
       };
       wrap.appendChild(card);
     }
   }
-
-  const snap = readResumeSnapshot();
+  const snap = readResume();
   const match = snap && books.find(b => b.id === snap.bookId);
   if (match) {
     $('resumeBanner').hidden = false;
     $('resumeText').textContent = `${match.title} — part ${(snap.idx || 0) + 1}`;
-    $('resumeNow').onclick = () => openBook(match, true, snap.timeSec || 0);
+    $('resumeNow').onclick = () => openBook(match, true, snap.idx || 0, snap.timeSec || 0);
   } else {
     $('resumeBanner').hidden = true;
   }
@@ -568,115 +570,56 @@ async function refreshLibrary() {
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
-function openBook(book, autoPlay, resumeSec = 0) {
+function openBook(book, autoPlay, startIdx = 0, startSec = 0) {
   activeBook = book;
-  segments = parseScript(book.rawText || '');
-  if (!segments.length) return;
-
-  const saved = readAllProgress()[book.id];
-  const startIdx = Math.min(Math.max(0, saved?.idx ?? book.lastIdx ?? 0), segments.length - 1);
-  const targetSec = resumeSec || saved?.timeSec || book.lastTime || 0;
-
+  parts = parseMarkdownParts(book.rawText || '');
+  if (!parts.length) return;
   $('hdrTitle').textContent = book.title;
-  const reader = $('reader');
-  reader.innerHTML = '';
-  segments.forEach((s, i) => {
-    const p = document.createElement('p');
-    p.textContent = s.text;
-    if (s.head) p.className = 'h';
-    p.onclick = () => jumpTo(i);
-    reader.appendChild(p);
-  });
-
-  const sel = $('secSelect');
-  sel.innerHTML = '';
-  sections.forEach(s => {
-    const o = document.createElement('option');
-    o.value = String(s.idx);
-    o.textContent = s.label;
-    sel.appendChild(o);
-  });
-  sel.hidden = sections.length <= 1;
-
-  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
-  if (book.engine === 'audio' && book.audioBlob) {
-    audioUrl = URL.createObjectURL(book.audioBlob);
-    bgAudio.src = audioUrl;
-    bgAudio.playbackRate = Number(book.rate || $('rate').value) || 1;
-    bgAudio.onloadedmetadata = () => {
-      if (targetSec > 0 && targetSec < bgAudio.duration) {
-        bgAudio.currentTime = targetSec;
-      } else if (segments.length > 1 && bgAudio.duration > 0) {
-        bgAudio.currentTime = (startIdx / segments.length) * bgAudio.duration;
-      }
-      syncPositionState();
-      if (autoPlay) {
-        playing = true;
-        $('pp').textContent = 'Pause';
-        requestWake();
-        bgAudio.play().catch(() => {});
-        syncMediaSession();
-      }
-    };
-  } else {
-    bgAudio.removeAttribute('src');
-    if (autoPlay) runWebSpeechFrom(startIdx);
-  }
-
+  renderReader();
+  const clamped = Math.min(Math.max(0, startIdx), parts.length - 1);
+  highlightPart(clamped);
   document.body.classList.add('reading');
-  highlight(startIdx);
   refreshLibrary();
+  if (autoPlay) playPart(clamped, startSec);
 }
 
 async function saveCurrent(andRead) {
   const raw = $('text').value.trim();
-  if (!raw) { $('status').className = 'err'; $('status').textContent = 'Paste a script first.'; return; }
-  const parsed = parseScript(raw);
-  const title = $('title').value.trim() || parsed[0]?.text.slice(0, 44) || 'Untitled';
-  const engine = $('engine').value;
-  const audioBlob = pendingAudioBlob || activeBook?.audioBlob || null;
-
-  if (engine === 'audio' && !audioBlob) {
-    $('status').className = 'err';
-    $('status').textContent = 'Attach a WAV/MP3 file for Background Audio, or switch to Fast OS Voice.';
-    return;
-  }
-
+  if (!raw) { $('status').className = 'err'; $('status').textContent = 'Paste Markdown or import a Google Doc first.'; return; }
+  const parsed = parseMarkdownParts(raw);
+  const title = $('title').value.trim() || parsed[0]?.title || 'Untitled';
   const book = {
     id: activeBook?.id || ('b_' + Date.now()),
     title,
-    engine,
+    engine: $('engine').value,
+    apiUrl: $('apiUrl').value.trim(),
     voice: $('voice').value,
-    rate: Number($('rate').value) || 1,
     rawText: raw,
-    audioBlob,
-    count: parsed.length,
+    partCount: parsed.length,
     lastIdx: activeBook?.lastIdx || 0,
     lastTime: activeBook?.lastTime || 0,
     updatedAt: Date.now()
   };
   await dbPut(book);
-  pendingAudioBlob = null;
   await refreshLibrary();
   $('status').className = '';
-  $('status').textContent = `Saved "${title}".`;
-  if (andRead) openBook(book, true, book.lastTime || 0);
+  $('status').textContent = `Saved "${title}" (${parsed.length} Markdown parts).`;
+  if (andRead) openBook(book, true, book.lastIdx || 0, book.lastTime || 0);
 }
 
-$('audioFile').onchange = e => {
-  const f = e.target.files?.[0];
-  if (!f) return;
-  pendingAudioBlob = f;
-  $('audioFileName').textContent = f.name;
+$('engine').onchange = () => { $('apiRow').hidden = $('engine').value !== 'endpoint'; };
+$('testVoice').onclick = () => {
+  const temp = { id: 'test', title: 'Voice Test', engine: $('engine').value, apiUrl: $('apiUrl').value.trim(), voice: $('voice').value, rawText: '# Voice Test\nThis is a sample of the selected voice.' };
+  openBook(temp, true, 0, 0);
 };
 $('saveRead').onclick = () => saveCurrent(true);
 $('saveOnly').onclick = () => saveCurrent(false);
-$('newBtn').onclick = () => { activeBook = null; pendingAudioBlob = null; $('title').value = ''; $('text').value = ''; $('audioFileName').textContent = ''; refreshLibrary(); };
-$('libBtn').onclick = $('exitRead').onclick = () => { pausePlayback(); document.body.classList.remove('reading'); $('hdrTitle').textContent = 'Readaloud'; };
-$('pp').onclick = () => playing ? pausePlayback() : resumePlayback();
-$('back').onclick = () => jumpTo(Math.max(0, idx - 1));
-$('fwd').onclick = () => jumpTo(Math.min(segments.length - 1, idx + 1));
-$('secSelect').onchange = e => jumpTo(Number(e.target.value) || 0);
+$('newBtn').onclick = () => { activeBook = null; $('title').value = ''; $('gdocUrl').value = ''; $('text').value = ''; refreshLibrary(); };
+$('libBtn').onclick = $('exitRead').onclick = () => { pause(); document.body.classList.remove('reading'); $('hdrTitle').textContent = 'Readaloud'; };
+$('pp').onclick = () => playing ? pause() : resume();
+$('back').onclick = () => playPart(Math.max(0, idx - 1), 0);
+$('fwd').onclick = () => playPart(Math.min(parts.length - 1, idx + 1), 0);
+$('secSelect').onchange = e => playPart(Number(e.target.value) || 0, 0);
 
 refreshLibrary();
 </script>
