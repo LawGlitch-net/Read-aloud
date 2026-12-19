@@ -1,109 +1,1633 @@
-/**
- * Readaloud Service Worker (v6)
- * Provides full offline support for the app shell, CDN libraries (kokoro-js,
- * transformers.js, ONNX Runtime WASM), and Hugging Face model weights.
- */
+<!DOCTYPE html>
+<html lang="en">
 
-const CACHE_NAME = 'readaloud-v6';
-const MODEL_CACHE = 'readaloud-models-v1';
-
-const SHELL = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './icon-180.png',
-  './icon-192.png',
-  './icon-512.png'
-];
-
-const CDN_ALLOW = /^https:\/\/(cdn\.jsdelivr\.net|unpkg\.com|esm\.sh|cdnjs\.cloudflare\.com)\//;
-const MODEL_ALLOW = /^https:\/\/(huggingface\.co|hf-mirror\.com|cdn-lfs\.huggingface\.co|cdn-lfs-us-1\.huggingface\.co)\//;
-
-self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL))
-  );
-});
-
-self.addEventListener('message', event => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
-});
-
-self.addEventListener('activate', event => {
-  event.waitUntil(
-    caches.keys()
-      .then(keys => Promise.all(
-        keys
-          .filter(k => k.startsWith('readaloud-') && k !== CACHE_NAME && k !== MODEL_CACHE)
-          .map(k => caches.delete(k))
-      ))
-      .then(() => self.clients.claim())
-  );
-});
-
-self.addEventListener('fetch', event => {
-  const req = event.request;
-  if (req.method !== 'GET') return;
-
-  const url = new URL(req.url);
-
-  // 1. Same-origin app shell: network-first for HTML/manifest, stale-while-revalidate for assets
-  if (url.origin === self.location.origin) {
-    const isFresh = req.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('.webmanifest');
-    if (isFresh) {
-      event.respondWith(
-        fetch(req)
-          .then(res => {
-            if (res.ok) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then(c => c.put(req, copy));
-            }
-            return res;
-          })
-          .catch(() => caches.match(req, { ignoreSearch: true }).then(hit => hit || caches.match('./index.html')))
-      );
-      return;
+<head>
+  <meta charset="utf-8">
+  <title>Readaloud</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b2224">
+  <meta name="color-scheme" content="dark light">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Readaloud">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <style>
+    :root {
+      --bg: #1b2224;
+      --panel: #242d30;
+      --ink: #e9e6dc;
+      --dim: #93a0a0;
+      --acc: #e8c779;
+      --acc-ink: #1b2224;
+      --line: #364145;
+      --hl: #2f3d36
     }
 
-    event.respondWith(
-      caches.open(CACHE_NAME).then(async cache => {
-        const hit = await cache.match(req, { ignoreSearch: true });
-        const net = fetch(req).then(res => {
-          if (res.ok) cache.put(req, res.clone());
-          return res;
-        }).catch(() => hit);
-        return hit || net;
-      })
-    );
-    return;
-  }
+    @media (prefers-color-scheme:light) {
+      :root {
+        --bg: #f3f1ea;
+        --panel: #e8e5da;
+        --ink: #1d2527;
+        --dim: #67726f;
+        --acc: #2c5b52;
+        --acc-ink: #f3f1ea;
+        --line: #cfcbbd;
+        --hl: #dbe6d2
+      }
+    }
 
-  // 2. CDN libraries & WASM binaries: cache-first for offline reliability
-  if (CDN_ALLOW.test(req.url)) {
-    event.respondWith(
-      caches.open(CACHE_NAME).then(async cache => {
-        const hit = await cache.match(req);
-        if (hit) return hit;
-        const res = await fetch(req);
-        if (res.ok) cache.put(req, res.clone());
-        return res;
-      })
-    );
-    return;
-  }
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent
+    }
 
-  // 3. Hugging Face model weights & configs: cache-first in dedicated model cache
-  if (MODEL_ALLOW.test(req.url)) {
-    event.respondWith(
-      caches.open(MODEL_CACHE).then(async cache => {
-        const hit = await cache.match(req);
-        if (hit) return hit;
-        const res = await fetch(req);
-        if (res.ok) cache.put(req, res.clone());
-        return res;
-      })
-    );
-  }
-});
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      overscroll-behavior: none
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.5 -apple-system, system-ui, "Segoe UI", sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line)
+    }
+
+    h1 {
+      font: 600 20px Georgia, serif;
+      margin: 0;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap
+    }
+
+    button,
+    select,
+    input[type=text],
+    input[type=url] {
+      font: inherit;
+      color: var(--ink);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 9px 12px;
+      min-height: 42px
+    }
+
+    button {
+      cursor: pointer
+    }
+
+    button:active {
+      filter: brightness(1.15)
+    }
+
+    button.primary {
+      background: var(--acc);
+      color: var(--acc-ink);
+      border-color: var(--acc);
+      font-weight: 600
+    }
+
+    button.ghost {
+      padding: 6px 10px;
+      min-height: 34px;
+      font-size: 13px
+    }
+
+    main {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column
+    }
+
+    #setup {
+      padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch
+    }
+
+    .box {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px
+    }
+
+    .box-title {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--dim);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap
+    }
+
+    .meter {
+      height: 7px;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--line)
+    }
+
+    .meter>i {
+      display: block;
+      height: 100%;
+      width: 0;
+      background: var(--acc);
+      transition: width .2s
+    }
+
+    #fileLog {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--dim);
+      max-height: 110px;
+      overflow-y: auto;
+      white-space: pre-line
+    }
+
+    #libList {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 2px
+    }
+
+    .book {
+      flex: 0 0 auto;
+      width: 230px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px
+    }
+
+    .book.active {
+      border-color: var(--acc)
+    }
+
+    .book b {
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis
+    }
+
+    .book small {
+      color: var(--dim);
+      font-size: 12px
+    }
+
+    .book .acts {
+      display: flex;
+      gap: 6px;
+      margin-top: 4px;
+      flex-wrap: wrap
+    }
+
+    textarea {
+      min-height: 160px;
+      flex: 1;
+      width: 100%;
+      resize: vertical;
+      background: var(--panel);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px;
+      font: 17px/1.55 Georgia, serif
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap
+    }
+
+    #status {
+      color: var(--dim);
+      font-size: 14px;
+      min-height: 20px;
+      overflow-wrap: anywhere
+    }
+
+    #status.err {
+      color: #e08a7a
+    }
+
+    #reader {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 16px 18px 28px;
+      font: 19px/1.65 Georgia, serif
+    }
+
+    #reader .part {
+      margin: 0 0 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      cursor: pointer;
+      max-width: 74ch;
+      border-left: 3px solid transparent
+    }
+
+    #reader .part h2 {
+      margin: 0 0 6px;
+      font-size: 1.12em
+    }
+
+    #reader .part.cur {
+      background: var(--hl);
+      border-left-color: var(--acc)
+    }
+
+    #reader .part.done {
+      color: var(--dim)
+    }
+
+    #ctl {
+      display: none;
+      gap: 8px;
+      align-items: center;
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line);
+      background: var(--bg);
+      flex-wrap: wrap
+    }
+
+    #secSelect {
+      max-width: 240px;
+      min-width: 140px;
+      font-size: 13px;
+      padding: 6px 10px
+    }
+
+    #prog {
+      color: var(--dim);
+      font-size: 13px;
+      white-space: nowrap
+    }
+
+    body.reading #setup {
+      display: none
+    }
+
+    body.reading #ctl {
+      display: flex
+    }
+
+    body.reading #reader {
+      display: block
+    }
+
+    #sheet {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: calc(12px + env(safe-area-inset-bottom));
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 14px;
+      display: none;
+      gap: 12px;
+      align-items: center;
+      z-index: 20;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, .4)
+    }
+
+    #sheet img {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px
+    }
+
+    #sheet div {
+      flex: 1;
+      font-size: 14px;
+      line-height: 1.3
+    }
+
+    #sheet b {
+      display: block;
+      font-size: 15px
+    }
+
+    #guide {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, .65);
+      display: none;
+      align-items: flex-end;
+      z-index: 30
+    }
+
+    #guide .card {
+      background: var(--bg);
+      width: 100%;
+      border-radius: 20px 20px 0 0;
+      padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 12px
+    }
+    /* Doc Tabs & Audiobook Page */
+    #docTabsBar {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+      padding: 6px 0;
+    }
+    .tab-pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      color: var(--dim);
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tab-pill.active {
+      background: var(--acc);
+      color: #091311;
+      border-color: var(--acc);
+      font-weight: 600;
+    }
+    #audiobookPage {
+      display: none;
+      flex-direction: column;
+      gap: 14px;
+    }
+    body.audiobook #setup,
+    body.audiobook #reader,
+    body.audiobook #ctl {
+      display: none;
+    }
+    body.audiobook #audiobookPage {
+      display: flex;
+    }
+    .ts-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .ts-row:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+    .ts-time {
+      font-family: ui-monospace, monospace;
+      color: var(--acc);
+      font-weight: 600;
+      min-width: 64px;
+    }
+    .ts-dur {
+      color: var(--dim);
+      font-size: 12px;
+      font-family: ui-monospace, monospace;
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1 id="hdrTitle">Readaloud</h1>
+    <button id="install" class="ghost" type="button" hidden>Install app</button>
+    <button id="libBtn" class="ghost" type="button">Library</button>
+  </header>
+  <main>
+    <section id="setup">
+      <div class="box">
+        <div class="box-title">
+          <span id="modelState">Model Cache: Idle</span>
+          <div class="row" style="gap:6px">
+            <button id="probeBtn" class="ghost" type="button">Probe Mirrors</button>
+            <button id="cacheModelBtn" class="ghost" type="button">Fetch &amp; Cache</button>
+            <button id="resetCacheBtn" class="ghost" type="button">Reset Cache</button>
+          </div>
+        </div>
+        <div class="meter"><i id="modelBar"></i></div>
+        <div id="fileLog">No fetch telemetry yet.</div>
+      </div>
+
+      <div id="resumeBanner" class="box" hidden>
+        <div class="box-title"><span>Resume Last Session</span></div>
+        <div class="row" style="justify-content:space-between">
+          <span id="resumeText" style="font-size:14px"></span>
+          <button id="resumeNow" class="primary ghost" type="button">Resume</button>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-title">
+          <span>Saved Books (5-Chunk Audio + Metadata)</span>
+          <button id="newBtn" class="ghost" type="button">+ New</button>
+        </div>
+        <div id="libList"><small style="color:var(--dim)">No saved books yet.</small></div>
+      </div>
+
+      <div class="row">
+        <input id="gdocUrl" type="url" placeholder="Paste Google Docs link (Anyone with link can view)"
+          style="flex:1;min-width:220px">
+        <button id="importDoc" type="button">Import Doc</button>
+      </div>
+
+      <div class="row">
+        <input id="title" type="text" placeholder="Book title" style="flex:1;min-width:170px">
+        <select id="engine" aria-label="Voice Engine">
+          <option value="kokoro-auto" selected>Kokoro Worker (WebGPU → WASM)</option>
+          <option value="endpoint">Piper / Custom TTS API (WAV)</option>
+          <option value="webspeech">OS Voice (Foreground fallback)</option>
+        </select>
+        <select id="voice" aria-label="Voice">
+          <option value="af_heart">Heart (US, F)</option>
+          <option value="af_bella">Bella (US, F)</option>
+          <option value="af_nicole">Nicole (US, F)</option>
+          <option value="am_adam">Adam (US, M)</option>
+          <option value="am_michael">Michael (US, M)</option>
+          <option value="bf_emma">Emma (UK, F)</option>
+          <option value="bm_george">George (UK, M)</option>
+        </select>
+      </div>
+
+      <div id="apiRow" class="row" hidden>
+        <input id="apiUrl" type="url" placeholder="POST JSON {text,voice,speed} -> audio/wav endpoint" style="flex:1">
+      </div>
+
+      <div id="docTabsBar" aria-label="Document Tabs"></div>
+
+      <textarea id="text"
+        placeholder="# Part 1: Title&#10;Markdown headings (# / ##) split parts into 5-chunk batches.&#10;&#10;# Part 2: Next Topic&#10;Paste script or import from Google Docs above."></textarea>
+
+      <div class="row">
+        <label style="color:var(--dim);font-size:14px;display:flex;align-items:center;gap:6px">
+          Speed <select id="rate" style="min-height:36px;padding:4px 8px">
+            <option value="0.85">0.85x</option>
+            <option value="1" selected>1.0x</option>
+            <option value="1.15">1.15x</option>
+            <option value="1.3">1.3x</option>
+          </select>
+        </label>
+        <button id="testVoice" class="ghost" type="button">Test Voice</button>
+      </div>
+
+      <div id="status">Ready.</div>
+      <div class="row">
+        <button id="saveRead" class="primary" type="button" style="flex:1">Save &amp; Read (5-Chunk Batches)</button>
+        <button id="saveOnly" type="button">Save Only</button>
+      </div>
+    </section>
+
+    <section id="reader"></section>
+
+    <section id="audiobookPage" aria-label="Audiobook Download and Timestamps">
+      <div class="box">
+        <div class="box-title">
+          <span id="abTitle">Audiobook &amp; Timestamps</span>
+          <button id="abBack" class="ghost" type="button">Back</button>
+        </div>
+        <div id="abMeta" style="font-size:13px;color:var(--dim);margin-bottom:8px"></div>
+        <div class="meter"><i id="abBar"></i></div>
+        <div id="abStatus" style="font-size:13px;color:var(--dim);margin:6px 0 10px">Ready to generate full audiobook.</div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button id="abGenBtn" class="primary" type="button">Generate Full Audiobook (.wav)</button>
+          <a id="abDownloadWav" class="ghost" style="display:none;padding:8px 14px;border-radius:10px;border:1px solid var(--line);text-decoration:none;color:var(--fg);font-size:14px" download="audiobook.wav">Download .WAV</a>
+          <button id="abCopyTs" class="ghost" type="button">Copy Timestamps</button>
+          <button id="abDownloadTs" class="ghost" type="button">Download .TXT</button>
+        </div>
+      </div>
+      <div class="box">
+        <div class="box-title"><span>Topic Timestamps (Offline)</span></div>
+        <div id="abTimestamps"><small style="color:var(--dim)">Generate or play batches to see exact topic timestamps.</small></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="ctl">
+    <button id="back" type="button" aria-label="Previous part">&#9198;</button>
+    <button id="pp" type="button" class="primary" style="min-width:82px">Pause</button>
+    <button id="fwd" type="button" aria-label="Next part">&#9197;</button>
+    <select id="secSelect" aria-label="Jump to Markdown part"></select>
+    <span id="prog">0/0</span>
+    <button id="abReaderBtn" type="button" title="Audiobook &amp; Timestamps">Timestamps</button>
+    <button id="exitRead" type="button">Library</button>
+  </div>
+
+  <audio id="bgAudio" playsinline preload="metadata"></audio>
+
+  <div id="sheet" role="dialog" aria-label="Install Readaloud">
+    <img src="icon-192.png" alt="">
+    <div><b>Install Readaloud</b>Opens full screen and receives automatic updates.</div>
+    <button id="sheetNo" class="ghost" type="button">Later</button>
+    <button id="sheetYes" class="primary ghost" type="button">Install</button>
+  </div>
+  <div id="guide" role="dialog" aria-label="Add to Home Screen">
+    <div class="card">
+      <b style="font-size:18px">Add Readaloud to Home Screen</b>
+      <p style="margin:0;color:var(--dim);font-size:14px">In Safari, tap Share → Add to Home Screen → Add.</p>
+      <button id="guideOk" class="primary" type="button">Got it</button>
+    </div>
+  </div>
+
+  <script type="module">
+    const $ = id => document.getElementById(id);
+    const RESUME_KEY = 'ra.resume.v5';
+    const PROGRESS_KEY = 'ra.progress.v5';
+    const DB_NAME = 'readaloud_v5';
+    const BATCH_SIZE = 5;
+    const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
+    const HF_HOSTS = ['https://huggingface.co', 'https://hf-mirror.com'];
+    const standalone = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
+    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    /* ---------- Auto-Updating PWA ---------- */
+    let dip = null;
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+      navigator.serviceWorker.register('sw.js').then(reg => {
+        reg.update().catch(() => { });
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', () => {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              nw.postMessage({ type: 'SKIP_WAITING' });
+            }
+          });
+        });
+      }).catch(() => { });
+      let reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloading) return;
+        reloading = true;
+        location.reload();
+      });
+    }
+    function showInstall() {
+      if (standalone || !/^https?:$/.test(location.protocol)) return;
+      if (!dip && !isIOS) return;
+      $('install').hidden = false;
+      if (Number(localStorage.getItem('ra.dismiss') || 0) > Date.now()) return;
+      $('sheet').style.display = 'flex';
+    }
+    async function doInstall() {
+      $('sheet').style.display = 'none';
+      if (dip) {
+        dip.prompt();
+        const r = await dip.userChoice.catch(() => ({}));
+        dip = null;
+        if (r.outcome === 'accepted') $('install').hidden = true;
+      } else if (isIOS) {
+        $('guide').style.display = 'flex';
+      }
+    }
+    addEventListener('beforeinstallprompt', e => { e.preventDefault(); dip = e; showInstall(); });
+    addEventListener('appinstalled', () => { $('install').hidden = true; $('sheet').style.display = 'none'; });
+    $('install').onclick = $('sheetYes').onclick = doInstall;
+    $('sheetNo').onclick = () => { $('sheet').style.display = 'none'; localStorage.setItem('ra.dismiss', String(Date.now() + 3 * 864e5)); };
+    $('guideOk').onclick = () => { $('guide').style.display = 'none'; };
+    if (isIOS) setTimeout(showInstall, 1200);
+
+    /* ---------- IndexedDB ---------- */
+    function openDB() {
+      return new Promise((res, rej) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('books')) db.createObjectStore('books', { keyPath: 'id' });
+          if (!db.objectStoreNames.contains('model_cache')) db.createObjectStore('model_cache', { keyPath: 'key' });
+        };
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+    }
+    const dbPut = async (store, val) => {
+      const db = await openDB();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(store, 'readwrite');
+        tx.objectStore(store).put(val);
+        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+      });
+    };
+    const dbGet = async (store, key) => {
+      const db = await openDB();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(store, 'readonly');
+        const r = tx.objectStore(store).get(key);
+        r.onsuccess = () => res(r.result || null); r.onerror = () => rej(r.error);
+      });
+    };
+    const dbAll = async store => {
+      const db = await openDB();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(store, 'readonly');
+        const r = tx.objectStore(store).getAll();
+        r.onsuccess = () => res(r.result || []); r.onerror = () => rej(r.error);
+      });
+    };
+    const dbDel = async (store, key) => {
+      const db = await openDB();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(store, 'readwrite');
+        tx.objectStore(store).delete(key);
+        tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+      });
+    };
+
+    /* ---------- Mirror Probing & Cache Reset ---------- */
+    const fmtMB = bytes => `${(bytes / 1048576).toFixed(1)} MB`;
+    async function probeMirrors() {
+      const path = `/${MODEL_ID}/resolve/main/config.json`;
+      const lines = [];
+      for (const host of HF_HOSTS) {
+        const t0 = performance.now();
+        try {
+          const res = await fetch(host + path, { method: 'GET', cache: 'no-store' });
+          lines.push(`${host} -> HTTP ${res.status} (${Math.round(performance.now() - t0)} ms)`);
+        } catch (e) {
+          lines.push(`${host} -> FAILED (${e?.message || e})`);
+        }
+      }
+      $('fileLog').textContent = lines.join('\n');
+    }
+    async function resetModelCaches() {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys.filter(k => /onnx|transformers|hf|ort|wasm|readaloud-models/i.test(k)).map(k => caches.delete(k))
+        );
+      }
+      await dbDel('model_cache', MODEL_ID).catch(() => { });
+      if (ttsWorker) { ttsWorker.terminate(); ttsWorker = null; }
+      workerReady = false;
+      $('modelBar').style.width = '0%';
+      $('modelState').textContent = 'Model Cache: Cleared';
+      $('fileLog').textContent = 'Cleared browser model caches and IndexedDB record.';
+    }
+
+    /* ---------- Worker TTS with Mirror Rewrite, Timeout & Sentence Chunking ---------- */
+    let ttsWorker = null;
+    let workerReady = false;
+    let reqSeq = 0;
+    const pending = new Map();
+
+    function ensureWorker() {
+      if (ttsWorker) return ttsWorker;
+      const code = `
+    const HOSTS = ['https://huggingface.co', 'https://hf-mirror.com'];
+    const nativeFetch = self.fetch.bind(self);
+    let activeHost = HOSTS[0];
+
+    // Fetch with mirror fallback and per-attempt timeout
+    self.fetch = async (input, init = {}) => {
+      const rawUrl = typeof input === 'string' ? input : input?.url || '';
+      if (!rawUrl.startsWith('https://huggingface.co/') && !rawUrl.startsWith('https://hf-mirror.com/')) {
+        return nativeFetch(input, init);
+      }
+      const suffix = rawUrl.replace(/^https:\\/\\/(huggingface\\.co|hf-mirror\\.com)/, '');
+      let lastErr = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const host = HOSTS[attempt % HOSTS.length];
+        const url = host + suffix;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 30000);
+        try {
+          const reqInit = { ...init, signal: init.signal || ctrl.signal };
+          const res = await nativeFetch(typeof input === 'string' ? url : new Request(url, input), reqInit);
+          clearTimeout(timer);
+          if (res.ok || res.status === 206) {
+            activeHost = host;
+            return res;
+          }
+          lastErr = new Error('HTTP ' + res.status + ' from ' + host);
+        } catch (err) {
+          clearTimeout(timer);
+          lastErr = new Error((err?.message || String(err)) + ' (' + host + ')');
+        }
+        await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+      }
+      throw lastErr || new Error('All mirrors failed');
+    };
+
+    // Split long text into <=280-char chunks at sentence boundaries to prevent OOM
+    function splitSentences(text, maxLen = 280) {
+      const raw = String(text || '').trim();
+      if (raw.length <= maxLen) return raw ? [raw] : [];
+      const sentences = raw.match(/[^.!?\\n]+[.!?\\n]*/g) || [raw];
+      const chunks = [];
+      let cur = '';
+      for (const s of sentences) {
+        if ((cur + s).length > maxLen && cur.trim()) {
+          chunks.push(cur.trim());
+          cur = s;
+        } else {
+          cur += s;
+        }
+      }
+      if (cur.trim()) chunks.push(cur.trim());
+      return chunks;
+    }
+
+    let tts = null, activeDevice = null;
+    self.onmessage = async (e) => {
+      const { id, type, payload } = e.data;
+      const files = new Map();
+      const emit = (stage, pctOverride) => {
+        const list = [...files.values()];
+        const loaded = list.reduce((a, b) => a + (b.loaded || 0), 0);
+        const total = list.reduce((a, b) => a + (b.total || 0), 0);
+        const pct = typeof pctOverride === 'number'
+          ? pctOverride
+          : (total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0);
+        self.postMessage({
+          id, type: 'progress', pct, stage, loaded, total, host: activeHost,
+          files: list.map(f => ({ file: f.file, status: f.status, loaded: f.loaded, total: f.total }))
+        });
+      };
+
+      try {
+        if (type === 'init') {
+          if (!tts) {
+            emit('Importing kokoro-js…', 5);
+            const { KokoroTTS } = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');
+            let device = 'wasm';
+            if (typeof navigator !== 'undefined' && navigator.gpu) {
+              try {
+                const adapter = await navigator.gpu.requestAdapter();
+                if (adapter) device = 'webgpu';
+              } catch {}
+            }
+            const dtype = 'q8'; // q8 (~86MB) is fast, reliable, and avoids OOM
+            const onProgress = (p) => {
+              const key = p.file || p.name || 'weights';
+              const prev = files.get(key) || { file: key, loaded: 0, total: 0, status: 'init' };
+              files.set(key, {
+                file: key,
+                status: p.status || prev.status,
+                loaded: typeof p.loaded === 'number' ? p.loaded : prev.loaded,
+                total: typeof p.total === 'number' ? p.total : prev.total
+              });
+              emit((p.status || 'fetch') + ': ' + key);
+            };
+            emit('Loading ' + device.toUpperCase() + ' (' + dtype + ')…', 12);
+            try {
+              tts = await KokoroTTS.from_pretrained(payload.modelId, { dtype, device, progress_callback: onProgress });
+            } catch (gpuErr) {
+              if (device === 'webgpu') {
+                device = 'wasm';
+                emit('WebGPU failed, falling back to WASM (q8)…', 15);
+                tts = await KokoroTTS.from_pretrained(payload.modelId, { dtype, device, progress_callback: onProgress });
+              } else {
+                throw gpuErr;
+              }
+            }
+            activeDevice = device;
+          }
+          self.postMessage({ id, type: 'done', data: { device: activeDevice, host: activeHost } });
+        } else if (type === 'synth') {
+          if (!tts) throw new Error('Model not initialized');
+          const chunks = splitSentences(payload.text);
+          const pieces = [];
+          let sr = 24000;
+          for (const chunk of chunks) {
+            const out = await tts.generate(chunk, { voice: payload.voice, speed: payload.speed });
+            sr = out.sampling_rate || sr;
+            pieces.push(new Float32Array(out.audio));
+          }
+          const totalLen = pieces.reduce((a, b) => a + b.length, 0);
+          const merged = new Float32Array(totalLen);
+          let off = 0;
+          for (const p of pieces) { merged.set(p, off); off += p.length; }
+          self.postMessage({ id, type: 'done', data: { samples: merged, sr } }, [merged.buffer]);
+        }
+      } catch (err) {
+        self.postMessage({
+          id, type: 'error',
+          error: err?.message || String(err),
+          host: activeHost,
+          files: [...files.values()]
+        });
+      }
+    };
+  `;
+      const blob = new Blob([code], { type: 'application/javascript' });
+      const url = URL.createObjectURL(blob);
+      ttsWorker = new Worker(url, { type: 'module' });
+      URL.revokeObjectURL(url);
+      ttsWorker.onmessage = e => {
+        const entry = pending.get(e.data.id);
+        if (!entry) return;
+        if (e.data.type === 'progress') entry.onProgress?.(e.data);
+        else if (e.data.type === 'done') { pending.delete(e.data.id); entry.resolve(e.data.data); }
+        else if (e.data.type === 'error') { pending.delete(e.data.id); entry.reject(e.data); }
+      };
+      return ttsWorker;
+    }
+
+    function callWorker(type, payload, onProgress) {
+      const w = ensureWorker();
+      const id = ++reqSeq;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject, onProgress });
+        w.postMessage({ id, type, payload });
+      });
+    }
+
+    function renderFileTelemetry(msg) {
+      const rows = (msg.files || []).map(f =>
+        `${f.status || 'req'}  ${f.file}  ${fmtMB(f.loaded || 0)} / ${f.total ? fmtMB(f.total) : '?'}`
+      );
+      const summary = `Host: ${msg.host || 'n/a'} · ${fmtMB(msg.loaded || 0)} / ${msg.total ? fmtMB(msg.total) : '?'}`;
+      $('fileLog').textContent = [summary, ...rows].join('\n');
+    }
+
+    async function preloadAndCacheModel(force = false) {
+      const bar = $('modelBar');
+      const label = $('modelState');
+      if (!force) {
+        const cached = await dbGet('model_cache', MODEL_ID);
+        if (cached && workerReady) {
+          bar.style.width = '100%';
+          label.textContent = `Model Cache: Ready (${cached.device})`;
+          return true;
+        }
+      }
+      bar.style.width = '5%';
+      label.textContent = 'Model Cache: Fetching…';
+      try {
+        const res = await callWorker('init', { modelId: MODEL_ID }, msg => {
+          bar.style.width = `${msg.pct || 5}%`;
+          label.textContent = `Model Cache: ${msg.pct || 0}% — ${msg.stage || ''}`;
+          renderFileTelemetry(msg);
+        });
+        workerReady = true;
+        await dbPut('model_cache', { key: MODEL_ID, device: res.device, host: res.host, cachedAt: Date.now() });
+        bar.style.width = '100%';
+        label.textContent = `Model Cache: Ready (${res.device} via ${res.host})`;
+        return true;
+      } catch (err) {
+        bar.style.width = '0%';
+        label.textContent = 'Model Cache: Fetch Failed';
+        renderFileTelemetry(err);
+        $('status').className = 'err';
+        $('status').textContent = `Model fetch failed: ${err?.error || err?.message || err}. Use Piper/Custom API or OS Voice fallback.`;
+        return false;
+      }
+    }
+
+    /* ---------- WAV Helpers ---------- */
+    function decodeWavToFloat32(arrayBuffer) {
+      const view = new DataView(arrayBuffer);
+      const sr = view.getUint32(24, true);
+      const bits = view.getUint16(34, true);
+      const dataOff = 44;
+      const count = Math.floor((arrayBuffer.byteLength - dataOff) / (bits / 8));
+      const out = new Float32Array(count);
+      for (let i = 0; i < count; i++) {
+        const s = view.getInt16(dataOff + i * 2, true);
+        out[i] = s < 0 ? s / 0x8000 : s / 0x7fff;
+      }
+      return { samples: out, sr };
+    }
+    function floatToWavBlob(samples, sr) {
+      const buf = new ArrayBuffer(44 + samples.length * 2);
+      const view = new DataView(buf);
+      const write = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+      write(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); write(8, 'WAVE');
+      write(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, sr, true); view.setUint32(28, sr * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      write(36, 'data'); view.setUint32(40, samples.length * 2, true);
+      let off = 44;
+      for (let i = 0; i < samples.length; i++) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        off += 2;
+      }
+      return new Blob([buf], { type: 'audio/wav' });
+    }
+    function concatFloat32(arrays) {
+      const total = arrays.reduce((a, b) => a + b.length, 0);
+      const out = new Float32Array(total);
+      let off = 0;
+      for (const a of arrays) { out.set(a, off); off += a.length; }
+      return out;
+    }
+
+    /* ---------- Markdown Parts + Hash ---------- */
+    function hashString(str) {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+      return (h >>> 0).toString(16);
+    }
+    function parseMarkdownParts(raw) {
+      const lines = String(raw || '').split(/\r?\n/);
+      const parts = [];
+      let curTitle = 'Introduction', curLines = [];
+      const flush = () => {
+        const body = curLines.join('\n').trim();
+        if (body || parts.length) parts.push({ title: curTitle, body, speakText: `${curTitle}. ${body}`.trim() });
+        curLines = [];
+      };
+      for (const line of lines) {
+        const m = line.match(/^(#{1,6})\s+(.+)$/);
+        if (m) { if (curLines.length || parts.length) flush(); curTitle = m[2].trim(); }
+        else curLines.push(line);
+      }
+      flush();
+      return parts.filter(p => p.speakText.length > 0);
+    }
+
+    /* ---------- Google Docs Import (Per-Tab Separate Books) ---------- */
+    function formatGdocText(txt) {
+      return txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+        .map((l, i) => (i === 0 || (l.length < 70 && !/[.!?]$/.test(l) && /^[A-Z0-9]/.test(l)) ? `# ${l}` : l)).join('\n\n');
+    }
+
+    $('importDoc').onclick = async () => {
+      const rawUrl = $('gdocUrl').value.trim();
+      const match = rawUrl.match(/\/document\/d\/([a-zA-Z0-9-_]+)/);
+      if (!match) { $('status').className = 'err'; $('status').textContent = 'Paste a valid Google Docs link.'; return; }
+      const docId = match[1];
+      const tabMatch = rawUrl.match(/[?&#]tab=([a-zA-Z0-9._-]+)/);
+      const tabParam = tabMatch ? tabMatch[1] : null;
+      const exportUrl = `https://docs.google.com/document/d/${docId}/export?format=txt${tabParam ? `&tab=${encodeURIComponent(tabParam)}` : ''}`;
+
+      $('status').className = ''; $('status').textContent = tabParam ? `Importing Google Doc tab (${tabParam})…` : 'Importing Google Doc…';
+      try {
+        const res = await fetch(exportUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const txt = await res.text();
+        const formatted = formatGdocText(txt);
+        const tabName = tabParam ? `Tab ${tabParam}` : `Tab ${docTabs.length + 1}`;
+
+        if ($('text').value.trim().length > 0) {
+          docTabs[activeTabIdx].rawText = $('text').value;
+          docTabs.push({ id: tabParam || ('t' + Date.now()), title: tabName, rawText: formatted });
+          activeTabIdx = docTabs.length - 1;
+        } else {
+          docTabs[activeTabIdx].id = tabParam || docTabs[activeTabIdx].id;
+          docTabs[activeTabIdx].title = tabParam ? tabName : docTabs[activeTabIdx].title;
+          docTabs[activeTabIdx].rawText = formatted;
+        }
+        $('text').value = formatted;
+        renderDocTabs();
+        if (!$('title').value.trim()) $('title').value = `Doc ${docId.slice(0, 8)}`;
+        $('status').textContent = `Imported Google Doc${tabParam ? ` (${tabParam})` : ''} into its own tab. Save to create separate audiobooks per tab.`;
+      } catch (e) {
+        $('status').className = 'err';
+        $('status').textContent = `Doc import failed (CORS/permissions): ${e?.message || e}`;
+      }
+    };
+
+    /* ---------- 5-Chunk Batch Synthesis ---------- */
+    async function ensureBatchAudio(book, batchIdx) {
+      book.batches = book.batches || {};
+      const existing = book.batches[batchIdx];
+      if (existing?.blob) return existing;
+
+      const start = batchIdx * BATCH_SIZE;
+      const slice = book.parts.slice(start, start + BATCH_SIZE);
+      if (!slice.length) return null;
+
+      const engine = book.engine || 'kokoro-auto';
+      const rate = Number($('rate').value) || book.rate || 1;
+      const voice = book.voice || 'af_heart';
+
+      if (engine === 'kokoro-auto') {
+        const ready = await preloadAndCacheModel(false);
+        if (!ready) throw new Error('Kokoro model unavailable');
+      }
+
+      const pieceArrays = [], offsets = [];
+      let sr = 24000, cursorSec = 0;
+
+      for (let i = 0; i < slice.length; i++) {
+        const part = slice[i];
+        $('status').className = '';
+        $('status').textContent = `Batch ${batchIdx + 1}: synthesizing chunk ${start + i + 1}/${book.parts.length}…`;
+        if (engine === 'endpoint') {
+          const r = await fetch(book.apiUrl, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: part.speakText, voice, speed: rate })
+          });
+          if (!r.ok) throw new Error(`API ${r.status}`);
+          const decoded = decodeWavToFloat32(await r.arrayBuffer());
+          sr = decoded.sr || sr;
+          offsets.push({ partIdx: start + i, startSec: cursorSec });
+          cursorSec += decoded.samples.length / sr;
+          pieceArrays.push(decoded.samples);
+        } else {
+          const res = await callWorker('synth', { text: part.speakText, voice, speed: rate });
+          sr = res.sr || sr;
+          offsets.push({ partIdx: start + i, startSec: cursorSec });
+          cursorSec += res.samples.length / sr;
+          pieceArrays.push(res.samples);
+        }
+      }
+
+      const entry = {
+        blob: floatToWavBlob(concatFloat32(pieceArrays), sr),
+        offsets,
+        duration: cursorSec,
+        createdAt: Date.now()
+      };
+      book.batches[batchIdx] = entry;
+      await dbPut('books', book);
+      return entry;
+    }
+
+    /* ---------- Playback + Crash-Safe Resume + Background Audio ---------- */
+    const bgAudio = $('bgAudio');
+    let books = [], activeBook = null, idx = 0, playing = false, sessionToken = 0, batchUrl = null, lastSaveAt = 0;
+    let wakeLock = null;
+
+    async function requestWakeLock() {
+      if ('wakeLock' in navigator && !wakeLock) {
+        try { wakeLock = await navigator.wakeLock.request('screen'); } catch { }
+      }
+    }
+    function releaseWakeLock() {
+      if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; }
+    }
+
+    function readProgMap() { try { return JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}'); } catch { return {}; } }
+    function readResume() { try { return JSON.parse(localStorage.getItem(RESUME_KEY) || 'null'); } catch { return null; } }
+    function saveProgress(force = false) {
+      if (!activeBook || activeBook.isTemp) return;
+      const now = Date.now();
+      if (!force && now - lastSaveAt < 1000) return;
+      lastSaveAt = now;
+      const timeSec = bgAudio.src && Number.isFinite(bgAudio.currentTime) ? bgAudio.currentTime : 0;
+      const batchIdx = Math.floor(idx / BATCH_SIZE);
+      const map = readProgMap();
+      map[activeBook.id] = { idx, batchIdx, timeSec, updatedAt: now };
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify(map));
+      localStorage.setItem(RESUME_KEY, JSON.stringify({ bookId: activeBook.id, title: activeBook.title, idx, batchIdx, timeSec, updatedAt: now }));
+      activeBook.lastIdx = idx;
+      activeBook.lastTime = timeSec;
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) saveProgress(true);
+      else if (playing && bgAudio.src) {
+        bgAudio.play().catch(() => { });
+        requestWakeLock();
+      }
+    });
+    addEventListener('pagehide', () => saveProgress(true));
+    addEventListener('beforeunload', () => saveProgress(true));
+    setInterval(() => { if (playing) saveProgress(false); }, 1500);
+
+    function syncMedia() {
+      if (!('mediaSession' in navigator) || !activeBook) return;
+      const parts = activeBook.parts || [];
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: parts[idx]?.title || activeBook.title,
+        artist: activeBook.title,
+        album: activeBook.tabTitle || 'Readaloud',
+        artwork: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }]
+      });
+      navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+      navigator.mediaSession.setActionHandler('play', () => resume());
+      navigator.mediaSession.setActionHandler('pause', () => pause());
+      navigator.mediaSession.setActionHandler('previoustrack', () => playFromPart(Math.max(0, idx - 1), 0));
+      navigator.mediaSession.setActionHandler('nexttrack', () => playFromPart(Math.min(parts.length - 1, idx + 1), 0));
+      navigator.mediaSession.setActionHandler('seekbackward', (d) => {
+        if (bgAudio.src) bgAudio.currentTime = Math.max(0, bgAudio.currentTime - (d?.seekOffset || 15));
+      });
+      navigator.mediaSession.setActionHandler('seekforward', (d) => {
+        if (bgAudio.src && Number.isFinite(bgAudio.duration)) {
+          bgAudio.currentTime = Math.min(bgAudio.duration, bgAudio.currentTime + (d?.seekOffset || 15));
+        }
+      });
+      navigator.mediaSession.setActionHandler('seekto', (d) => {
+        if (bgAudio.src && typeof d?.seekTime === 'number') bgAudio.currentTime = d.seekTime;
+      });
+      if (navigator.mediaSession.setPositionState && Number.isFinite(bgAudio.duration) && bgAudio.duration > 0) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: bgAudio.duration, playbackRate: bgAudio.playbackRate || 1,
+            position: Math.min(bgAudio.duration, Math.max(0, bgAudio.currentTime || 0))
+          });
+        } catch { }
+      }
+    }
+
+    function renderReader() {
+      const parts = activeBook?.parts || [];
+      const r = $('reader'), sel = $('secSelect');
+      r.innerHTML = ''; sel.innerHTML = '';
+      parts.forEach((p, i) => {
+        const el = document.createElement('article');
+        el.className = 'part';
+        el.innerHTML = `<h2>${esc(p.title)}</h2><div>${esc(p.body).replace(/\n/g, '<br>')}</div>`;
+        el.onclick = () => playFromPart(i, 0);
+        r.appendChild(el);
+        const opt = document.createElement('option');
+        opt.value = String(i); opt.textContent = `${i + 1}. ${p.title.slice(0, 44)}`;
+        sel.appendChild(opt);
+      });
+    }
+
+    function highlightPart(i) {
+      const parts = activeBook?.parts || [];
+      idx = Math.max(0, Math.min(i, Math.max(0, parts.length - 1)));
+      const kids = $('reader').children;
+      for (let j = 0; j < kids.length; j++) {
+        kids[j].classList.toggle('cur', j === idx);
+        kids[j].classList.toggle('done', j < idx);
+      }
+      kids[idx]?.scrollIntoView({ block: 'center', behavior: 'auto' });
+      $('secSelect').value = String(idx);
+      $('prog').textContent = `${idx + 1}/${parts.length}`;
+      syncMedia();
+    }
+
+    async function pause() {
+      playing = false; sessionToken++; $('pp').textContent = 'Play';
+      bgAudio.pause();
+      releaseWakeLock();
+      if ('speechSynthesis' in window) speechSynthesis.cancel();
+      saveProgress(true);
+      if (activeBook && !activeBook.isTemp) dbPut('books', activeBook).catch(() => { });
+      syncMedia();
+    }
+
+    async function resume() {
+      if (!activeBook) return;
+      playing = true; $('pp').textContent = 'Pause';
+      requestWakeLock();
+      if (activeBook.engine !== 'webspeech' && bgAudio.src) {
+        bgAudio.playbackRate = Number($('rate').value) || 1;
+        await bgAudio.play().catch(() => { });
+        syncMedia();
+        return;
+      }
+      playFromPart(idx, bgAudio.currentTime || 0);
+    }
+
+    async function playFromPart(targetIdx, startSec = 0) {
+      if (!activeBook?.parts?.length) return;
+      sessionToken++; const tok = sessionToken;
+      playing = true; $('pp').textContent = 'Pause';
+      highlightPart(targetIdx);
+      saveProgress(true);
+
+      const engine = activeBook.engine || 'kokoro-auto';
+      const rate = Number($('rate').value) || 1;
+
+      if (engine === 'webspeech' && 'speechSynthesis' in window) {
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(activeBook.parts[idx].speakText);
+        u.rate = rate;
+        u.onend = () => {
+          if (tok !== sessionToken || !playing) return;
+          if (idx + 1 < activeBook.parts.length) playFromPart(idx + 1, 0);
+          else { playing = false; $('pp').textContent = 'Replay'; saveProgress(true); }
+        };
+        speechSynthesis.speak(u);
+        return;
+      }
+
+      try {
+        const batchIdx = Math.floor(idx / BATCH_SIZE);
+        const entry = await ensureBatchAudio(activeBook, batchIdx);
+        if (!entry || tok !== sessionToken) return;
+        const offsetMeta = entry.offsets?.find(o => o.partIdx === idx);
+        const seekSec = startSec > 0 ? startSec : (offsetMeta?.startSec || 0);
+
+        if (batchUrl) URL.revokeObjectURL(batchUrl);
+        batchUrl = URL.createObjectURL(entry.blob);
+        const applySeekAndPlay = () => {
+          if (seekSec > 0 && seekSec < bgAudio.duration) bgAudio.currentTime = seekSec;
+          bgAudio.play().catch(() => { });
+          requestWakeLock();
+          syncMedia();
+        };
+        bgAudio.onloadedmetadata = applySeekAndPlay;
+        bgAudio.src = batchUrl;
+        bgAudio.playbackRate = rate;
+        if (bgAudio.readyState >= 1) applySeekAndPlay();
+        $('status').textContent = `Playing batch ${batchIdx + 1} (part ${idx + 1}/${activeBook.parts.length}).`;
+        // Pre-synthesize next batch in background so lock-screen playback never stalls
+        if ((batchIdx + 1) * BATCH_SIZE < activeBook.parts.length) {
+          ensureBatchAudio(activeBook, batchIdx + 1).catch(() => { });
+        }
+      } catch (e) {
+        $('status').className = 'err';
+        $('status').textContent = `Synthesis error: ${e?.message || e}`;
+        playing = false; $('pp').textContent = 'Play';
+      }
+    }
+
+    bgAudio.ontimeupdate = () => {
+      if (!activeBook) return;
+      const batchIdx = Math.floor(idx / BATCH_SIZE);
+      const offsets = activeBook.batches?.[batchIdx]?.offsets || [];
+      let matched = idx;
+      for (const o of offsets) {
+        if (bgAudio.currentTime >= o.startSec) matched = o.partIdx;
+        else break;
+      }
+      if (matched !== idx) highlightPart(matched);
+      saveProgress(false);
+      syncMedia();
+    };
+    bgAudio.onended = () => {
+      if (!playing || !activeBook) return;
+      const nextPart = (Math.floor(idx / BATCH_SIZE) + 1) * BATCH_SIZE;
+      if (nextPart < activeBook.parts.length) playFromPart(nextPart, 0);
+      else { playing = false; $('pp').textContent = 'Replay'; saveProgress(true); dbPut('books', activeBook).catch(() => { }); }
+    };
+
+    /* ---------- Library ---------- */
+    async function refreshLibrary() {
+      books = await dbAll('books');
+      books.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      const map = readProgMap();
+      const wrap = $('libList');
+      if (!books.length) {
+        wrap.innerHTML = '<small style="color:var(--dim)">No saved books yet.</small>';
+      } else {
+        wrap.innerHTML = '';
+        for (const b of books) {
+          const p = map[b.id];
+          const partIdx = p?.idx ?? b.lastIdx ?? 0;
+          const savedBatches = Object.keys(b.batches || {}).length;
+          const card = document.createElement('div');
+          card.className = 'book' + (activeBook?.id === b.id ? ' active' : '');
+          card.innerHTML = `
+        <b>${esc(b.title)}</b>
+        <small>${savedBatches} cached batch(es) · part ${partIdx + 1}/${b.parts?.length || 1}</small>
+        <div class="acts">
+          <button type="button" class="primary ghost" data-play="${b.id}">Resume</button>
+          <button type="button" class="ghost" data-ab="${b.id}">Download &amp; Timestamps</button>
+          <button type="button" class="ghost" data-edit="${b.id}">Edit</button>
+          <button type="button" class="ghost" data-del="${b.id}">Del</button>
+        </div>
+      `;
+          card.querySelector('[data-play]').onclick = () => openBook(b, true, p?.idx ?? b.lastIdx ?? 0, p?.timeSec ?? b.lastTime ?? 0);
+          card.querySelector('[data-ab]').onclick = () => openAudiobookPage(b);
+          card.querySelector('[data-edit]').onclick = () => {
+            activeBook = b; $('title').value = b.docTitle || b.title; $('engine').value = b.engine || 'kokoro-auto';
+            $('apiRow').hidden = $('engine').value !== 'endpoint'; $('apiUrl').value = b.apiUrl || '';
+            $('voice').value = b.voice || 'af_heart';
+            docTabs = [{ id: b.tabId || 't1', title: b.tabTitle || 'Main', rawText: b.rawText || '' }];
+            activeTabIdx = 0;
+            renderDocTabs();
+            $('text').value = b.rawText || '';
+            refreshLibrary();
+          };
+          card.querySelector('[data-del]').onclick = async () => {
+            if (activeBook?.id === b.id) { pause(); document.body.classList.remove('reading'); activeBook = null; }
+            await dbDel('books', b.id); refreshLibrary();
+          };
+          wrap.appendChild(card);
+        }
+      }
+      const snap = readResume();
+      const match = snap && books.find(b => b.id === snap.bookId);
+      if (match) {
+        $('resumeBanner').hidden = false;
+        $('resumeText').textContent = `${match.title} — part ${(snap.idx || 0) + 1}`;
+        $('resumeNow').onclick = () => openBook(match, true, snap.idx || 0, snap.timeSec || 0);
+      } else {
+        $('resumeBanner').hidden = true;
+      }
+    }
+
+    function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+    function openBook(book, autoPlay, startIdx = 0, startSec = 0) {
+      activeBook = book;
+      $('hdrTitle').textContent = book.title;
+      renderReader();
+      const clamped = Math.min(Math.max(0, startIdx), (book.parts?.length || 1) - 1);
+      highlightPart(clamped);
+      document.body.classList.add('reading');
+      refreshLibrary();
+      if (autoPlay) playFromPart(clamped, startSec);
+    }
+
+    /* ---------- Doc Tabs (Separate Audiobooks per Tab) ---------- */
+    let docTabs = [{ id: 't1', title: 'Tab 1', rawText: '' }];
+    let activeTabIdx = 0;
+
+    function renderDocTabs() {
+      const bar = $('docTabsBar');
+      if (!bar) return;
+      bar.innerHTML = '';
+      docTabs.forEach((tab, i) => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'tab-pill' + (i === activeTabIdx ? ' active' : '');
+        pill.textContent = tab.title;
+        pill.onclick = () => {
+          docTabs[activeTabIdx].rawText = $('text').value;
+          activeTabIdx = i;
+          $('text').value = docTabs[i].rawText || '';
+          renderDocTabs();
+        };
+        pill.ondblclick = () => {
+          const name = prompt('Rename tab:', tab.title);
+          if (name && name.trim()) { tab.title = name.trim(); renderDocTabs(); }
+        };
+        bar.appendChild(pill);
+      });
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'tab-pill';
+      addBtn.textContent = '+ Tab';
+      addBtn.onclick = () => {
+        docTabs[activeTabIdx].rawText = $('text').value;
+        docTabs.push({ id: 't' + Date.now(), title: `Tab ${docTabs.length + 1}`, rawText: '' });
+        activeTabIdx = docTabs.length - 1;
+        $('text').value = '';
+        renderDocTabs();
+      };
+      bar.appendChild(addBtn);
+      if (docTabs.length > 1) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'tab-pill';
+        delBtn.textContent = '× Tab';
+        delBtn.title = 'Remove current tab';
+        delBtn.onclick = () => {
+          docTabs.splice(activeTabIdx, 1);
+          activeTabIdx = Math.max(0, activeTabIdx - 1);
+          $('text').value = docTabs[activeTabIdx].rawText || '';
+          renderDocTabs();
+        };
+        bar.appendChild(delBtn);
+      }
+    }
+    renderDocTabs();
+
+    /* ---------- Audiobook Download & Timestamps Page ---------- */
+    let abBook = null, abWavUrl = null;
+    function fmtTime(sec) {
+      const s = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      const pad = n => String(n).padStart(2, '0');
+      return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+    }
+
+    function computeTimestamps(book) {
+      const totalBatches = Math.ceil((book.parts?.length || 0) / BATCH_SIZE);
+      const list = [];
+      let globalOffset = 0;
+      for (let b = 0; b < totalBatches; b++) {
+        const entry = book.batches?.[b];
+        if (!entry || !entry.offsets) return null;
+        for (let i = 0; i < entry.offsets.length; i++) {
+          const o = entry.offsets[i];
+          const nextStart = i + 1 < entry.offsets.length ? entry.offsets[i + 1].startSec : entry.duration;
+          const startSec = globalOffset + o.startSec;
+          const durSec = Math.max(0, nextStart - o.startSec);
+          list.push({
+            partIdx: o.partIdx,
+            title: book.parts[o.partIdx]?.title || `Part ${o.partIdx + 1}`,
+            startSec,
+            durSec
+          });
+        }
+        globalOffset += entry.duration || 0;
+      }
+      return { list, totalDuration: globalOffset };
+    }
+
+    function renderTimestampsList(book) {
+      const wrap = $('abTimestamps');
+      const data = book.timestamps || computeTimestamps(book);
+      if (!data || !data.list?.length) {
+        wrap.innerHTML = '<small style="color:var(--dim)">Click "Generate Full Audiobook (.wav)" above to synthesize all batches and compute exact topic timestamps.</small>';
+        return;
+      }
+      wrap.innerHTML = '';
+      for (const item of data.list) {
+        const row = document.createElement('div');
+        row.className = 'ts-row';
+        row.innerHTML = `
+          <span class="ts-time">${fmtTime(item.startSec)}</span>
+          <span style="flex:1">${esc(item.title)}</span>
+          <span class="ts-dur">${fmtTime(item.durSec)}</span>
+        `;
+        row.onclick = () => {
+          document.body.classList.remove('audiobook');
+          openBook(book, true, item.partIdx, 0);
+        };
+        wrap.appendChild(row);
+      }
+    }
+
+    function openAudiobookPage(book) {
+      abBook = book;
+      $('abTitle').textContent = book.title;
+      $('abMeta').textContent = `${book.parts?.length || 0} topics · Engine: ${book.engine || 'kokoro-auto'}`;
+      $('abBar').style.width = '0%';
+      $('abStatus').textContent = book.timestamps ? `Cached ${book.timestamps.list.length} topic timestamps (Total: ${fmtTime(book.timestamps.totalDuration)}).` : 'Ready to generate full audiobook.';
+      $('abDownloadWav').style.display = 'none';
+      if (abWavUrl) { URL.revokeObjectURL(abWavUrl); abWavUrl = null; }
+      renderTimestampsList(book);
+      document.body.classList.remove('reading');
+      document.body.classList.add('audiobook');
+    }
+
+    $('abBack').onclick = () => {
+      document.body.classList.remove('audiobook');
+      $('hdrTitle').textContent = 'Readaloud';
+    };
+    $('abReaderBtn').onclick = () => {
+      if (activeBook) { pause(); openAudiobookPage(activeBook); }
+    };
+    $('abGenBtn').onclick = async () => {
+      if (!abBook?.parts?.length) return;
+      if (abBook.engine === 'webspeech') {
+        $('abStatus').textContent = 'OS Voice (WebSpeech) cannot export WAV files. Switch to Kokoro or Piper API.';
+        return;
+      }
+      const totalBatches = Math.ceil(abBook.parts.length / BATCH_SIZE);
+      $('abGenBtn').disabled = true;
+      try {
+        const pcmParts = [];
+        let sr = 24000;
+        for (let b = 0; b < totalBatches; b++) {
+          $('abBar').style.width = `${Math.round((b / totalBatches) * 100)}%`;
+          $('abStatus').textContent = `Synthesizing batch ${b + 1} of ${totalBatches}…`;
+          const entry = await ensureBatchAudio(abBook, b);
+          const decoded = decodeWavToFloat32(await entry.blob.arrayBuffer());
+          sr = decoded.sr || sr;
+          pcmParts.push(decoded.samples);
+        }
+        const fullWav = floatToWavBlob(concatFloat32(pcmParts), sr);
+        if (abWavUrl) URL.revokeObjectURL(abWavUrl);
+        abWavUrl = URL.createObjectURL(fullWav);
+        const dl = $('abDownloadWav');
+        dl.href = abWavUrl;
+        dl.download = `${(abBook.title || 'audiobook').replace(/[^a-z0-9_-]+/gi, '_')}.wav`;
+        dl.style.display = 'inline-block';
+
+        abBook.timestamps = computeTimestamps(abBook);
+        await dbPut('books', abBook);
+        renderTimestampsList(abBook);
+        $('abBar').style.width = '100%';
+        $('abStatus').textContent = `Ready! Total duration: ${fmtTime(abBook.timestamps?.totalDuration || 0)} (${fmtMB(fullWav.size)}).`;
+      } catch (e) {
+        $('abStatus').textContent = `Error: ${e?.message || e}`;
+      } finally {
+        $('abGenBtn').disabled = false;
+      }
+    };
+
+    function formatTimestampsText(book) {
+      const data = book?.timestamps || computeTimestamps(book);
+      if (!data?.list?.length) return '';
+      return data.list.map(t => `${fmtTime(t.startSec)} ${t.title}`).join('\n');
+    }
+    $('abCopyTs').onclick = async () => {
+      const txt = formatTimestampsText(abBook);
+      if (!txt) { $('abStatus').textContent = 'Generate the audiobook first to get timestamps.'; return; }
+      await navigator.clipboard.writeText(txt).catch(() => { });
+      $('abStatus').textContent = 'Timestamps copied to clipboard!';
+    };
+    $('abDownloadTs').onclick = () => {
+      const txt = formatTimestampsText(abBook);
+      if (!txt) { $('abStatus').textContent = 'Generate the audiobook first to get timestamps.'; return; }
+      const blob = new Blob([txt], { type: 'text/plain' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${(abBook.title || 'audiobook').replace(/[^a-z0-9_-]+/gi, '_')}_timestamps.txt`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+
+    async function saveCurrent(andRead) {
+      docTabs[activeTabIdx].rawText = $('text').value;
+      const nonEmptyTabs = docTabs.filter(t => t.rawText.trim().length > 0);
+      if (!nonEmptyTabs.length) { $('status').className = 'err'; $('status').textContent = 'Paste Markdown or import a Google Doc first.'; return; }
+
+      const baseTitle = $('title').value.trim();
+      const docGroupId = activeBook?.docGroupId || ('doc_' + Date.now());
+      let firstBook = null;
+
+      for (let i = 0; i < nonEmptyTabs.length; i++) {
+        const tab = nonEmptyTabs[i];
+        const raw = tab.rawText.trim();
+        const contentHash = hashString(`${raw}|${$('engine').value}|${$('voice').value}|${$('apiUrl').value.trim()}`);
+        const isSingle = nonEmptyTabs.length === 1;
+        const bookId = isSingle ? (activeBook?.id || ('b_' + Date.now())) : `${docGroupId}_${tab.id}`;
+        const existing = books.find(b => b.id === bookId);
+        const unchanged = existing && existing.contentHash === contentHash && Array.isArray(existing.parts);
+        const parts = unchanged ? existing.parts : parseMarkdownParts(raw);
+        const docTitle = baseTitle || parts[0]?.title || 'Untitled';
+        const title = isSingle ? docTitle : `${docTitle} — ${tab.title}`;
+
+        const book = {
+          id: bookId,
+          docGroupId,
+          docTitle,
+          tabId: tab.id,
+          tabTitle: tab.title,
+          title, engine: $('engine').value, apiUrl: $('apiUrl').value.trim(),
+          voice: $('voice').value, rate: Number($('rate').value) || 1,
+          rawText: raw, contentHash, parts,
+          batches: unchanged ? (existing.batches || {}) : {},
+          timestamps: unchanged ? (existing.timestamps || null) : null,
+          lastIdx: unchanged ? (existing.lastIdx || 0) : 0,
+          lastTime: unchanged ? (existing.lastTime || 0) : 0,
+          updatedAt: Date.now()
+        };
+        await dbPut('books', book);
+        if (i === activeTabIdx || !firstBook) firstBook = book;
+      }
+
+      await refreshLibrary();
+      $('status').className = '';
+      $('status').textContent = `Saved ${nonEmptyTabs.length} tab audiobook(s) for "${baseTitle || firstBook.docTitle}".`;
+      if (andRead && firstBook) openBook(firstBook, true, firstBook.lastIdx || 0, firstBook.lastTime || 0);
+    }
+
+    $('probeBtn').onclick = probeMirrors;
+    $('cacheModelBtn').onclick = () => preloadAndCacheModel(true);
+    $('resetCacheBtn').onclick = resetModelCaches;
+    $('engine').onchange = () => { $('apiRow').hidden = $('engine').value !== 'endpoint'; };
+    $('testVoice').onclick = () => {
+      const temp = {
+        id: 'test', isTemp: true, title: 'Voice Test', engine: $('engine').value,
+        apiUrl: $('apiUrl').value.trim(), voice: $('voice').value,
+        parts: [{ title: 'Voice Test', body: 'Sample voice check.', speakText: 'Voice Test. Sample voice check.' }],
+        batches: {}
+      };
+      openBook(temp, true, 0, 0);
+    };
+    $('saveRead').onclick = () => saveCurrent(true);
+    $('saveOnly').onclick = () => saveCurrent(false);
+    $('newBtn').onclick = () => {
+      activeBook = null; $('title').value = ''; $('gdocUrl').value = ''; $('text').value = '';
+      docTabs = [{ id: 't1', title: 'Tab 1', rawText: '' }]; activeTabIdx = 0; renderDocTabs();
+      refreshLibrary();
+    };
+    $('libBtn').onclick = $('exitRead').onclick = () => { pause(); document.body.classList.remove('reading'); $('hdrTitle').textContent = 'Readaloud'; };
+    $('pp').onclick = () => playing ? pause() : resume();
+    $('back').onclick = () => playFromPart(Math.max(0, idx - 1), 0);
+    $('fwd').onclick = () => playFromPart(Math.min((activeBook?.parts?.length || 1) - 1, idx + 1), 0);
+    $('secSelect').onchange = e => playFromPart(Number(e.target.value) || 0, 0);
+
+    refreshLibrary();
+    dbGet('model_cache', MODEL_ID).then(cached => {
+      if (cached) {
+        $('modelBar').style.width = '100%';
+        $('modelState').textContent = `Model Cache: Recorded (${cached.device} via ${cached.host || 'HF'})`;
+      }
+    }).catch(() => { });
+  </script>
+</body>
+
+</html>
