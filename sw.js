@@ -4,7 +4,7 @@
  * transformers.js, ONNX Runtime WASM), and Hugging Face model weights.
  */
 
-const CACHE_NAME = 'readaloud-v10';
+const CACHE_NAME = 'readaloud-v11';
 const MODEL_CACHE = 'readaloud-models-v1';
 
 const SHELL = [
