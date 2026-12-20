@@ -1013,15 +1013,48 @@
       speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
     }
 
+    function splitIntoReadableChunks(text, maxLen = 300) {
+      const paragraphs = String(text || '').split(/\n+/).map(p => p.trim()).filter(Boolean);
+      const chunks = [];
+      for (const p of paragraphs) {
+        if (p.length <= maxLen) { chunks.push(p); continue; }
+        const sentences = p.match(/[^.!?]+[.!?]+|\S+/g) || [p];
+        let cur = '';
+        for (const s of sentences) {
+          if ((cur + ' ' + s).trim().length > maxLen && cur.trim()) {
+            chunks.push(cur.trim());
+            cur = s;
+          } else {
+            cur = (cur + ' ' + s).trim();
+          }
+        }
+        if (cur.trim()) chunks.push(cur.trim());
+      }
+      return chunks;
+    }
+
     function parseMarkdownParts(raw) {
       const lines = String(raw || '').split(/\r?\n/);
       const parts = [];
       let curTitle = 'Introduction', curLines = [];
       const flush = () => {
         const body = curLines.join('\n').trim();
-        const cleanTitle = cleanTextForSpeech(curTitle);
-        const cleanBody = cleanTextForSpeech(body);
-        if (body || parts.length) parts.push({ title: curTitle, body, speakText: `${cleanTitle}. ${cleanBody}`.trim() });
+        const chunks = splitIntoReadableChunks(body, 300);
+        if (!chunks.length && parts.length) {
+          const cleanTitle = cleanTextForSpeech(curTitle);
+          parts.push({ title: curTitle, body: '', isHeading: true, speakText: cleanTitle });
+        } else {
+          chunks.forEach((chunk, ci) => {
+            const cleanTitle = cleanTextForSpeech(curTitle);
+            const cleanChunk = cleanTextForSpeech(chunk);
+            parts.push({
+              title: ci === 0 ? curTitle : `${curTitle} (${ci + 1}/${chunks.length})`,
+              body: chunk,
+              isHeading: ci === 0,
+              speakText: ci === 0 ? `${cleanTitle}. ${cleanChunk}`.trim() : cleanChunk
+            });
+          });
+        }
         curLines = [];
       };
       for (const line of lines) {
@@ -1273,12 +1306,14 @@
       parts.forEach((p, i) => {
         const el = document.createElement('article');
         el.className = 'part';
-        el.innerHTML = `<h2>${esc(p.title)}</h2><div>${esc(p.body).replace(/\n/g, '<br>')}</div>`;
+        el.innerHTML = `${p.isHeading !== false ? `<h2>${esc(p.title)}</h2>` : ''}<div>${esc(p.body).replace(/\n/g, '<br>')}</div>`;
         el.onclick = () => playFromPart(i, 0);
         r.appendChild(el);
-        const opt = document.createElement('option');
-        opt.value = String(i); opt.textContent = `${i + 1}. ${p.title.slice(0, 44)}`;
-        sel.appendChild(opt);
+        if (p.isHeading !== false) {
+          const opt = document.createElement('option');
+          opt.value = String(i); opt.textContent = p.title.slice(0, 48);
+          sel.appendChild(opt);
+        }
       });
     }
 
@@ -1331,15 +1366,23 @@
 
       if (engine === 'webspeech' && 'speechSynthesis' in window) {
         speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(cleanTextForSpeech(activeBook.parts[idx].speakText));
+        const txt = cleanTextForSpeech(activeBook.parts[idx].speakText);
+        if (!txt) {
+          if (idx + 1 < activeBook.parts.length) playFromPart(idx + 1, 0);
+          else { playing = false; $('pp').textContent = 'Replay'; saveProgress(true); }
+          return;
+        }
+        const u = new SpeechSynthesisUtterance(txt);
         const bestVoice = pickBestOSVoice();
         if (bestVoice) u.voice = bestVoice;
         u.rate = rate;
-        u.onend = () => {
+        const advance = () => {
           if (tok !== sessionToken || !playing) return;
           if (idx + 1 < activeBook.parts.length) playFromPart(idx + 1, 0);
           else { playing = false; $('pp').textContent = 'Replay'; saveProgress(true); }
         };
+        u.onend = advance;
+        u.onerror = advance;
         speechSynthesis.speak(u);
         return;
       }
