@@ -975,13 +975,53 @@
       for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
       return (h >>> 0).toString(16);
     }
+    function cleanTextForSpeech(text) {
+      return String(text || '')
+        .replace(/```[\s\S]*?```/g, ' ')           // code blocks
+        .replace(/`([^`]+)`/g, '$1')               // inline code
+        .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')  // images
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')   // links
+        .replace(/^#{1,6}\s+/gm, '')               // headings
+        .replace(/^>\s?/gm, '')                    // blockquotes
+        .replace(/^[-*_]{3,}\s*$/gm, '')           // horizontal rules
+        .replace(/^\s*[-*+]\s+/gm, '')             // bullet points
+        .replace(/(\*\*|__|\*|_|~~)/g, '')         // bold, italic, strikethrough
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function pickBestOSVoice() {
+      if (!('speechSynthesis' in window)) return null;
+      const voices = speechSynthesis.getVoices() || [];
+      if (!voices.length) return null;
+      const score = v => {
+        const n = (v.name || '').toLowerCase();
+        const l = (v.lang || '').toLowerCase();
+        let s = 0;
+        if (l.startsWith('en-us') || l.startsWith('en-gb') || l.startsWith('en-in')) s += 20;
+        else if (l.startsWith('en')) s += 10;
+        if (/natural|neural|wavenet|studio/.test(n)) s += 50;
+        if (/google us english|google uk english/.test(n)) s += 40;
+        if (/google/.test(n)) s += 20;
+        if (!v.localService) s += 10; // network voices on Android are higher quality
+        return s;
+      };
+      return [...voices].sort((a, b) => score(b) - score(a))[0] || null;
+    }
+    if ('speechSynthesis' in window) {
+      speechSynthesis.getVoices();
+      speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
+    }
+
     function parseMarkdownParts(raw) {
       const lines = String(raw || '').split(/\r?\n/);
       const parts = [];
       let curTitle = 'Introduction', curLines = [];
       const flush = () => {
         const body = curLines.join('\n').trim();
-        if (body || parts.length) parts.push({ title: curTitle, body, speakText: `${curTitle}. ${body}`.trim() });
+        const cleanTitle = cleanTextForSpeech(curTitle);
+        const cleanBody = cleanTextForSpeech(body);
+        if (body || parts.length) parts.push({ title: curTitle, body, speakText: `${cleanTitle}. ${cleanBody}`.trim() });
         curLines = [];
       };
       for (const line of lines) {
@@ -1291,7 +1331,9 @@
 
       if (engine === 'webspeech' && 'speechSynthesis' in window) {
         speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(activeBook.parts[idx].speakText);
+        const u = new SpeechSynthesisUtterance(cleanTextForSpeech(activeBook.parts[idx].speakText));
+        const bestVoice = pickBestOSVoice();
+        if (bestVoice) u.voice = bestVoice;
         u.rate = rate;
         u.onend = () => {
           if (tok !== sessionToken || !playing) return;
